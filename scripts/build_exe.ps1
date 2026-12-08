@@ -7,12 +7,17 @@
 $ErrorActionPreference = "Stop"
 
 $RootDir = Split-Path -Parent $PSScriptRoot
-$Python = Join-Path $RootDir ".venv\Scripts\python.exe"
-$ExeName = "C语起手式"
-
-if (-not (Test-Path $Python)) {
-    throw "未找到虚拟环境 $Python，请先创建 .venv 并安装 requirements.txt。"
+$VenvPython = Join-Path $RootDir ".venv\Scripts\python.exe"
+if (Test-Path $VenvPython) {
+    $Python = $VenvPython
+} else {
+    $PythonCmd = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $PythonCmd) {
+        throw "未找到 .venv\Scripts\python.exe 或系统 PATH 中的 python，请先安装 Python 与依赖。"
+    }
+    $Python = $PythonCmd.Source
 }
+$ExeName = "C语起手式"
 
 Write-Host "[1/3] 正在生成高辨识度多尺寸应用图标..." -ForegroundColor Cyan
 & $Python (Join-Path $RootDir "assets\generate_icon.py")

@@ -109,28 +109,21 @@ python -m venv .venv
   pip install -r requirements.txt
   ```
 
-### 2. 配置环境变量
+### 2. 模型 API 配置（默认免 Key 免费开箱即用）
 
-复制配置模板为 `.env`（该文件已被 `.gitignore` 忽略，**切勿提交包含真实密钥的 `.env`**）：
-
-```powershell
-Copy-Item .env.example .env
-```
-
-按需填写 [`.env.example`](./.env.example) 中的配置：
-- **真实模型模式**：填入主通道（如 DeepSeek `deepseek-chat`）及可选备通道（如智谱 `glm-4-flash` 或本地 Ollama），设置 `MOCK_MODE=false`。
-- **零 Key 离线体验模式**：无需配置 API Key，直接将 `MOCK_MODE=true` 即可完整体验正常四件套、防套话拒答、以及输入含 `降级测试` 触发的流程图自动降级状态。
+- **默认免 Key 免费通道**：无需任何配置或 API Key，启动后默认使用 **Pollinations 公共免费通道**（`openai-fast`，公共 IP 约每 45 秒限频 1 次）。
+- **界面可视化一键切换（推荐）**：启动后点击网页右上角 **「API 接入」**，即可一键切换至 **智谱 BigModel `glm-4-flash`（官方永久免费）**、**硅基流动 `Qwen/Qwen3-8B`（免费）**、**DeepSeek**、**本地 Ollama** 或任意 OpenAI 兼容接口，支持实时测速与切换离线演示模式，保存即刻生效并自动写入本地 `.env`（已被 `.gitignore` 忽略，绝不入库）。
+- **手动配置 `.env`（可选）**：也可复制 [`.env.example`](./.env.example) 为 `.env` 手动编辑。
 
 ### 3. 启动本地服务
 
-- **离线演示模式（零 API Key 立即体验）**：
-  ```powershell
-  $env:MOCK_MODE="true"; .\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
-  ```
-- **真实大模型模式（已配置 `.env`）**：
-  ```powershell
-  $env:MOCK_MODE="false"; .\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
-  ```
+```powershell
+# 直接启动（默认使用免 Key 免费通道或你已保存的 .env 配置）
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+
+# 如需零网络离线演示模式
+$env:MOCK_MODE="true"; .\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+```
 
 启动后在浏览器访问：**http://127.0.0.1:8000**
 
@@ -167,7 +160,10 @@ Copy-Item .env.example .env
 | 方法与路径 | 说明 |
 | :--- | :--- |
 | `GET /` | 托管前端工作台 [`frontend/index.html`](./frontend/index.html) |
-| `GET /api/health` | 健康检查（返回服务版本、Mock 状态、已配置通道列表及 `skills` 就绪态） |
+| `GET /api/health` | 健康检查（返回服务版本、Mock 状态、当前通道标签、已配置通道列表及 `skills` 就绪态） |
+| `GET /api/config` | 返回脱敏后的模型 API 配置与内置免费服务商预设（绝不下发明文密钥） |
+| `POST /api/config` | 界面保存 / 切换模型 API 配置或一键恢复免费默认通道（热生效并写入本机 `.env`） |
+| `POST /api/config/test` | 轻量测试目标 OpenAI 兼容通道连通性与延迟 |
 | `GET /api/chapters` | 获取大一 C99 合法章节列表与最大输入字数限制 |
 | `POST /api/scaffold` | 核心思维脚手架生成接口，返回严格 7 字段 JSON，并通过响应头 `X-Provider-Used` 透出实际命中通道 |
 | `POST /api/v2/syntax-check` | V2.0 预留扩展占位接口（当前返回 `501`，不执行编译命令） |

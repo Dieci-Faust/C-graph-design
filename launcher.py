@@ -27,6 +27,8 @@ from backend import main as app_module
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
+# 本地回环健康检查强制直连，避免用户开启 Clash/系统代理时误拦截 127.0.0.1
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def set_console_title(title: str) -> None:
@@ -40,7 +42,7 @@ def set_console_title(title: str) -> None:
 def is_c_scaffold_running(port: int) -> bool:
     url = f"http://{HOST}:{port}/api/health"
     try:
-        with urllib.request.urlopen(url, timeout=0.5) as resp:
+        with _LOCAL_OPENER.open(url, timeout=0.5) as resp:
             if resp.status == 200:
                 data = json.loads(resp.read().decode("utf-8"))
                 return data.get("service") == "c-scaffold"
@@ -71,7 +73,7 @@ def wait_and_open_browser(url: str, stop_event: threading.Event) -> None:
     deadline = time.time() + 12.0
     while time.time() < deadline and not stop_event.is_set():
         try:
-            with urllib.request.urlopen(health_url, timeout=0.5) as resp:
+            with _LOCAL_OPENER.open(health_url, timeout=0.5) as resp:
                 if resp.status == 200:
                     webbrowser.open(url)
                     return
@@ -99,7 +101,9 @@ def print_banner(url: str, auto_mock: bool) -> None:
     if app_module._is_mock_mode():
         mode_text = "离线演示模式 (Mock — 零 API Key 可体验全流程)"
     else:
-        mode_text = f"真实 AI 模式（已启用通道：{', '.join(p.name for p in providers)}）"
+        _k, p_url, p_model = app_module._get_effective_primary()
+        label = app_module._provider_display_label(p_url, p_model)
+        mode_text = f"真实 AI 模式（{label}，共 {len(providers)} 路）"
 
     print("=" * 64)
     print("  C语起手式（C-Scaffold）V0.5  —  大一 C99 思维脚手架助手")
@@ -107,11 +111,10 @@ def print_banner(url: str, auto_mock: bool) -> None:
     print(f"  访问地址 : {url}")
     print(f"  运行模式 : {mode_text}")
     print(f"  规则目录 : {skills_dir}")
+    print("  切换模型 : 可直接在网页右上角点击「API 接入」免重启切换")
     if auto_mock:
         print("-" * 64)
-        print("  [提示] 未检测到 .env 中的真实 API 密钥，已自动进入离线演示模式。")
-        print("         如需连接真实大模型，请复制 .env.example 为 .env 并填入密钥，")
-        print("         保存后关闭本窗口并重新双击启动即可。")
+        print("  [提示] 当前处于离线演示模式；如需接入真实大模型，请点击网页右上角「API 接入」。")
     print("-" * 64)
     print("  浏览器将自动打开；使用期间请保持本窗口开启，关闭本窗口即可退出。")
     print("=" * 64)

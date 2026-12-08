@@ -201,6 +201,42 @@ def run_offline_suite() -> bool:
         r_v2.json().get("note", ""),
     )
 
+    # T9: API 配置接口（默认免费通道、密钥脱敏绝不回显明文、非法 URL 拦截）
+    with patch.dict(
+        os.environ,
+        {"PRIMARY_API_KEY": "sk-secret-test-9876543210", "PRIMARY_BASE_URL": "https://api.deepseek.com", "PRIMARY_MODEL": "deepseek-chat"},
+    ):
+        r_cfg = client.get("/api/config")
+        cfg_body = r_cfg.json()
+        all_ok &= check(
+            "T9a 配置读取密钥脱敏（绝不下发明文 API Key）",
+            r_cfg.status_code == 200
+            and "sk-secret-test-9876543210" not in r_cfg.text
+            and cfg_body.get("has_api_key") is True
+            and "••••" in cfg_body.get("api_key_masked", "")
+            and len(cfg_body.get("presets", [])) >= 5,
+            f"masked={cfg_body.get('api_key_masked')}, presets={len(cfg_body.get('presets', []))}",
+        )
+
+    with patch.dict(os.environ, {"PRIMARY_API_KEY": "", "PRIMARY_BASE_URL": "", "PRIMARY_MODEL": ""}):
+        r_default_cfg = client.get("/api/config")
+        d_body = r_default_cfg.json()
+        all_ok &= check(
+            "T9b 零配置默认回退至 Pollinations 免 Key 免费通道",
+            r_default_cfg.status_code == 200
+            and d_body.get("preset") == "pollinations"
+            and d_body.get("requires_key") is False
+            and d_body.get("model") == app_module.DEFAULT_FREE_MODEL,
+            f"base_url={d_body.get('base_url')}, model={d_body.get('model')}",
+        )
+
+    r_bad_cfg = client.post("/api/config", json={"base_url": "ftp://invalid", "model": "x", "mock_mode": False})
+    all_ok &= check(
+        "T9c 非法 Base URL 拦截（绝不污染 .env）",
+        r_bad_cfg.status_code == 400 and r_bad_cfg.json().get("error") == "INVALID_BASE_URL",
+        r_bad_cfg.json().get("message", ""),
+    )
+
     print("\n结论:", "全部离线自检通过！" if all_ok else "存在未通过项，请检查上方日志。")
     return all_ok
 

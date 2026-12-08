@@ -10,9 +10,11 @@ import logging
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
@@ -70,6 +72,74 @@ MIN_BLANK_COUNT = 2
 SKILL_FILES = ("SKILL.md", "syllabus_rules.md", "examples.md")
 PLACEHOLDER_KEYS = {"", "your_primary_api_key_here", "your_backup_api_key_here"}
 
+DEFAULT_FREE_BASE_URL = "https://text.pollinations.ai/openai/v1"
+DEFAULT_FREE_MODEL = "openai-fast"
+DEFAULT_FREE_API_KEY = "pollinations-free"
+DEFAULT_TIMEOUT_SECONDS = 20.0
+
+PROVIDER_PRESETS: list[dict[str, Any]] = [
+    {
+        "id": "pollinations",
+        "label": "Pollinations 公共免费",
+        "badge": "免 Key 默认",
+        "base_url": DEFAULT_FREE_BASE_URL,
+        "model": DEFAULT_FREE_MODEL,
+        "requires_key": False,
+        "key_url": "",
+        "note": "无需注册开箱即用；公共 IP 限频约每 45 秒 1 次，高频建议换下方免费个人 Key",
+    },
+    {
+        "id": "zhipu",
+        "label": "智谱 BigModel",
+        "badge": "国内永久免费",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4/",
+        "model": "glm-4-flash",
+        "requires_key": True,
+        "key_url": "https://open.bigmodel.cn/usercenter/apikeys",
+        "note": "glm-4-flash 官方长期免费、国内直连响应快且无 45s 限频",
+    },
+    {
+        "id": "siliconflow",
+        "label": "硅基流动 SiliconFlow",
+        "badge": "国内免费",
+        "base_url": "https://api.siliconflow.cn/v1",
+        "model": "Qwen/Qwen3-8B",
+        "requires_key": True,
+        "key_url": "https://cloud.siliconflow.cn/account/ak",
+        "note": "提供 Qwen3-8B 等多款 0 元开源模型，国内直连",
+    },
+    {
+        "id": "deepseek",
+        "label": "DeepSeek",
+        "badge": "高准确度",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "requires_key": True,
+        "key_url": "https://platform.deepseek.com/api_keys",
+        "note": "代码骨架与 C99 边界把控准确度高，需填个人 API Key",
+    },
+    {
+        "id": "ollama",
+        "label": "本地 Ollama",
+        "badge": "本地零成本",
+        "base_url": "http://localhost:11434/v1",
+        "model": "qwen2.5:7b",
+        "requires_key": False,
+        "key_url": "",
+        "note": "完全离线免费，需本机已启动 Ollama 并拉取对应模型",
+    },
+    {
+        "id": "custom",
+        "label": "自定义 OpenAI 兼容",
+        "badge": "自定义",
+        "base_url": "",
+        "model": "",
+        "requires_key": True,
+        "key_url": "",
+        "note": "支持任意兼容 /chat/completions 协议的模型中转或云平台",
+    },
+]
+
 
 @dataclass(frozen=True)
 class ProviderConfig:
@@ -84,35 +154,164 @@ def _is_mock_mode() -> bool:
 
 
 def _get_timeout_seconds() -> float:
-    raw = os.getenv("LLM_TIMEOUT_SECONDS", "15").strip()
+    raw = os.getenv("LLM_TIMEOUT_SECONDS", str(int(DEFAULT_TIMEOUT_SECONDS))).strip()
     try:
         val = float(raw)
-        return val if val > 0 else 15.0
+        return val if val > 0 else DEFAULT_TIMEOUT_SECONDS
     except ValueError:
-        return 15.0
+        return DEFAULT_TIMEOUT_SECONDS
+
+
+def _is_keyless_url(base_url: str) -> bool:
+    host = (urlparse(base_url.strip()).hostname or "").lower()
+    return host in {"text.pollinations.ai", "localhost", "127.0.0.1", "::1"}
+
+
+def _infer_preset(base_url: str) -> str:
+    host = (urlparse(base_url.strip()).hostname or "").lower()
+    if "pollinations.ai" in host:
+        return "pollinations"
+    if "bigmodel.cn" in host:
+        return "zhipu"
+    if "siliconflow" in host:
+        return "siliconflow"
+    if "deepseek.com" in host:
+        return "deepseek"
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        return "ollama"
+    return "custom"
+
+
+def _provider_display_label(base_url: str, model: str) -> str:
+    preset = _infer_preset(base_url)
+    short_names = {
+        "pollinations": "Pollinations 免费",
+        "zhipu": "智谱",
+        "siliconflow": "硅基流动",
+        "deepseek": "DeepSeek",
+        "ollama": "Ollama",
+    }
+    prefix = short_names.get(preset) or (urlparse(base_url).hostname or "自定义")
+    return f"{prefix} · {model}" if model else prefix
+
+
+def _mask_api_key(api_key: str, base_url: str) -> str:
+    key = api_key.strip()
+    if _is_keyless_url(base_url) and key in PLACEHOLDER_KEYS | {DEFAULT_FREE_API_KEY, "ollama"}:
+        host = (urlparse(base_url).hostname or "").lower()
+        return "免 Key（本地服务）" if host in {"localhost", "127.0.0.1", "::1"} else "免 Key（内置公共免费通道）"
+    if key in PLACEHOLDER_KEYS:
+        return ""
+    if len(key) <= 8:
+        return f"••••{key[-2:]}"
+    return f"{key[:3]}••••{key[-4:]}"
+
+
+def _get_effective_primary() -> tuple[str, str, str]:
+    """读取主通道配置；未配置 .env 时自动回退到内置 Pollinations 免 Key 免费通道。"""
+    api_key = os.getenv("PRIMARY_API_KEY", "").strip()
+    base_url = os.getenv("PRIMARY_BASE_URL", "").strip()
+    model = os.getenv("PRIMARY_MODEL", "").strip()
+
+    if not base_url and not model:
+        return (DEFAULT_FREE_API_KEY, DEFAULT_FREE_BASE_URL, DEFAULT_FREE_MODEL)
+
+    if _is_keyless_url(base_url) and api_key in PLACEHOLDER_KEYS:
+        host = (urlparse(base_url).hostname or "").lower()
+        api_key = "ollama" if host in {"localhost", "127.0.0.1", "::1"} else DEFAULT_FREE_API_KEY
+
+    return (api_key, base_url, model)
 
 
 def get_configured_providers() -> list[ProviderConfig]:
-    """按优先级返回已配置的主/备通道（自动跳过空配置与默认占位符）。"""
+    """按优先级返回已配置的主/备通道（主通道默认开箱启用 Pollinations 免费公共接口）。"""
+    p_key, p_url, p_model = _get_effective_primary()
+    b_key = os.getenv("BACKUP_API_KEY", "").strip()
+    b_url = os.getenv("BACKUP_BASE_URL", "").strip()
+    b_model = os.getenv("BACKUP_MODEL", "").strip()
+    if b_url and _is_keyless_url(b_url) and b_key in PLACEHOLDER_KEYS:
+        b_key = "ollama" if "localhost" in b_url or "127.0.0.1" in b_url else DEFAULT_FREE_API_KEY
+
     candidates = [
-        (
-            "primary",
-            os.getenv("PRIMARY_API_KEY", "").strip(),
-            os.getenv("PRIMARY_BASE_URL", "").strip(),
-            os.getenv("PRIMARY_MODEL", "").strip(),
-        ),
-        (
-            "backup",
-            os.getenv("BACKUP_API_KEY", "").strip(),
-            os.getenv("BACKUP_BASE_URL", "").strip(),
-            os.getenv("BACKUP_MODEL", "").strip(),
-        ),
+        ("primary", p_key, p_url, p_model),
+        ("backup", b_key, b_url, b_model),
     ]
     providers: list[ProviderConfig] = []
     for name, api_key, base_url, model in candidates:
         if api_key not in PLACEHOLDER_KEYS and base_url and model:
             providers.append(ProviderConfig(name=name, api_key=api_key, base_url=base_url, model=model))
     return providers
+
+
+def _sanitize_env_value(value: str) -> str:
+    return value.replace("\r", "").replace("\n", "").strip()
+
+
+def _persist_env_updates(updates: dict[str, str]) -> Path:
+    """将白名单配置即时写入运行时环境并持久化至同级 .env 文件。"""
+    allowed_keys = {
+        "PRIMARY_API_KEY",
+        "PRIMARY_BASE_URL",
+        "PRIMARY_MODEL",
+        "MOCK_MODE",
+        "LLM_TIMEOUT_SECONDS",
+    }
+    clean_updates = {k: _sanitize_env_value(v) for k, v in updates.items() if k in allowed_keys}
+    for k, v in clean_updates.items():
+        os.environ[k] = v
+
+    env_path = APP_DIR / ".env"
+    if not env_path.is_file() and (APP_DIR.parent / ".env").is_file():
+        env_path = APP_DIR.parent / ".env"
+
+    existing_lines: list[str] = []
+    if env_path.is_file():
+        existing_lines = env_path.read_text(encoding="utf-8").splitlines()
+    else:
+        existing_lines = [
+            "# ============================================================",
+            "# C语起手式（C-Scaffold）本地运行配置（由界面设置自动维护）",
+            "# ============================================================",
+        ]
+
+    remaining = dict(clean_updates)
+    new_lines: list[str] = []
+    for line in existing_lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key = stripped.split("=", 1)[0].strip()
+            if key in remaining:
+                new_lines.append(f"{key}={remaining.pop(key)}")
+                continue
+        new_lines.append(line)
+
+    for key, val in remaining.items():
+        new_lines.append(f"{key}={val}")
+
+    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    return env_path
+
+
+def _build_sanitized_config() -> dict[str, Any]:
+    api_key, base_url, model = _get_effective_primary()
+    preset = _infer_preset(base_url)
+    requires_key = not _is_keyless_url(base_url)
+    has_api_key = api_key not in PLACEHOLDER_KEYS
+    providers = get_configured_providers()
+    backup_configured = any(p.name == "backup" for p in providers)
+    return {
+        "preset": preset,
+        "base_url": base_url,
+        "model": model,
+        "requires_key": requires_key,
+        "has_api_key": has_api_key,
+        "api_key_masked": _mask_api_key(api_key, base_url),
+        "provider_label": _provider_display_label(base_url, model),
+        "mock_mode": _is_mock_mode(),
+        "timeout_seconds": _get_timeout_seconds(),
+        "backup_configured": backup_configured,
+        "presets": PROVIDER_PRESETS,
+    }
 
 
 # ============================================================================
@@ -154,6 +353,21 @@ class SyntaxCheckResponse(BaseModel):
     passed: bool
     diagnostics: list[str] = Field(default_factory=list)
     note: str = ""
+
+
+class ConfigUpdateRequest(BaseModel):
+    base_url: str = ""
+    model: str = ""
+    api_key: str | None = None
+    clear_api_key: bool = False
+    mock_mode: bool = False
+    reset_default: bool = False
+
+
+class ConfigTestRequest(BaseModel):
+    base_url: str = ""
+    model: str = ""
+    api_key: str | None = None
 
 
 # ============================================================================
@@ -218,6 +432,30 @@ def parse_and_validate_response(raw_text: str) -> ScaffoldResponse:
     # 轻量清理 mermaid 可能残留的围栏，尽量减少前端误降级
     result.mermaid = _strip_code_fence(result.mermaid)
     result.reject_reason = ""
+
+    # 若轻量免费模型漏生成个别挖空的锦囊提示，按骨架中的 [空X: 思考方向] 自动补齐苏格拉底引导（绝不泄题）
+    found_blanks = re.findall(r"\[空\s*(\d+)\s*[:：]?\s*([^\]]*)\]", result.skeleton_code)
+    if found_blanks:
+        existing_map = {item.id: item for item in result.blanks}
+        normalized_blanks: list[BlankItem] = []
+        seen_ids: set[int] = set()
+        for raw_id, desc in found_blanks:
+            bid = int(raw_id)
+            if bid in seen_ids:
+                continue
+            seen_ids.add(bid)
+            if bid in existing_map and existing_map[bid].hint.strip():
+                normalized_blanks.append(existing_map[bid])
+            else:
+                topic = desc.strip() or "该处核心逻辑"
+                normalized_blanks.append(
+                    BlankItem(
+                        id=bid,
+                        hint=f"结合代码注释「{topic}」与右侧启发导图，思考这里需要用到哪些已规划变量以及边界条件。",
+                    )
+                )
+        result.blanks = sorted(normalized_blanks, key=lambda b: b.id)
+
     return result
 
 
@@ -384,6 +622,7 @@ async def health_check() -> dict[str, Any]:
     providers = get_configured_providers()
     skills_dir = resolve_resource("skills")
     skills_ready = all((skills_dir / name).is_file() for name in SKILL_FILES)
+    _p_key, p_url, p_model = _get_effective_primary()
     return {
         "service": "c-scaffold",
         "status": "ok",
@@ -391,8 +630,156 @@ async def health_check() -> dict[str, Any]:
         "mock_mode": _is_mock_mode(),
         "timeout_seconds": _get_timeout_seconds(),
         "configured_providers": [p.name for p in providers],
+        "primary_preset": _infer_preset(p_url),
+        "primary_model": p_model,
+        "primary_label": _provider_display_label(p_url, p_model),
+        "primary_requires_key": not _is_keyless_url(p_url),
         "skills_ready": skills_ready,
     }
+
+
+@app.get("/api/config")
+async def get_api_config() -> dict[str, Any]:
+    """返回脱敏后的当前模型 API 配置与内置免费预设列表（绝不下发明文密钥）。"""
+    return _build_sanitized_config()
+
+
+@app.post("/api/config")
+async def update_api_config(payload: ConfigUpdateRequest) -> JSONResponse:
+    """更新并持久化主通道 API 配置或一键恢复免费默认通道（即时热生效，无需重启）。"""
+    if payload.reset_default:
+        _persist_env_updates(
+            {
+                "PRIMARY_API_KEY": DEFAULT_FREE_API_KEY,
+                "PRIMARY_BASE_URL": DEFAULT_FREE_BASE_URL,
+                "PRIMARY_MODEL": DEFAULT_FREE_MODEL,
+                "MOCK_MODE": "false",
+            }
+        )
+        logger.info("已恢复默认免费通道: %s (%s)", DEFAULT_FREE_BASE_URL, DEFAULT_FREE_MODEL)
+        return JSONResponse(content={"saved": True, "config": _build_sanitized_config()})
+
+    base_url = _sanitize_env_value(payload.base_url)
+    model = _sanitize_env_value(payload.model)
+
+    if not payload.mock_mode:
+        if not base_url or not (base_url.startswith("http://") or base_url.startswith("https://")):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": "INVALID_BASE_URL",
+                    "message": "Base URL 必须以 http:// 或 https:// 开头。",
+                },
+            )
+        if not model:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": "INVALID_MODEL",
+                    "message": "请填写模型名称（例如 openai-fast、glm-4-flash、Qwen/Qwen3-8B）。",
+                },
+            )
+
+    prev_key, prev_url, _prev_model = _get_effective_primary()
+    keyless = _is_keyless_url(base_url)
+
+    if payload.clear_api_key:
+        next_key = (
+            ("ollama" if "localhost" in base_url or "127.0.0.1" in base_url else DEFAULT_FREE_API_KEY)
+            if keyless
+            else ""
+        )
+    elif payload.api_key is not None and payload.api_key.strip():
+        next_key = _sanitize_env_value(payload.api_key)
+    elif keyless:
+        next_key = "ollama" if "localhost" in base_url or "127.0.0.1" in base_url else DEFAULT_FREE_API_KEY
+    else:
+        # 仅在同主机下保留既有真实 Key，切换到了不同收费/免费平台时不把旧平台的 Key 串过去
+        same_host = (urlparse(base_url).hostname or "").lower() == (urlparse(prev_url).hostname or "").lower()
+        next_key = prev_key if (same_host and prev_key not in PLACEHOLDER_KEYS | {DEFAULT_FREE_API_KEY, "ollama"}) else ""
+
+    if not payload.mock_mode and not keyless and next_key in PLACEHOLDER_KEYS:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": "MISSING_API_KEY",
+                "message": "该通道需要填写 API Key（若暂不填 Key，可选择 Pollinations 免 Key 免费通道或开启离线演示模式）。",
+            },
+        )
+
+    updates: dict[str, str] = {
+        "MOCK_MODE": "true" if payload.mock_mode else "false",
+    }
+    if base_url:
+        updates["PRIMARY_BASE_URL"] = base_url
+    if model:
+        updates["PRIMARY_MODEL"] = model
+    updates["PRIMARY_API_KEY"] = next_key
+
+    _persist_env_updates(updates)
+    logger.info("已更新 API 配置: base_url=%s, model=%s, mock=%s", base_url, model, payload.mock_mode)
+    return JSONResponse(content={"saved": True, "config": _build_sanitized_config()})
+
+
+@app.post("/api/config/test")
+async def test_api_config(payload: ConfigTestRequest) -> JSONResponse:
+    """轻量测试目标 OpenAI 兼容通道连通性，返回延迟与清晰中文诊断。"""
+    saved_key, saved_url, saved_model = _get_effective_primary()
+    base_url = _sanitize_env_value(payload.base_url) or saved_url
+    model = _sanitize_env_value(payload.model) or saved_model
+
+    if not base_url or not (base_url.startswith("http://") or base_url.startswith("https://")):
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Base URL 格式无效，请以 http:// 或 https:// 开头。"})
+    if not model:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "请先填写模型名称。"})
+
+    keyless = _is_keyless_url(base_url)
+    if payload.api_key is not None and payload.api_key.strip():
+        api_key = _sanitize_env_value(payload.api_key)
+    elif keyless:
+        api_key = "ollama" if "localhost" in base_url or "127.0.0.1" in base_url else DEFAULT_FREE_API_KEY
+    else:
+        same_host = (urlparse(base_url).hostname or "").lower() == (urlparse(saved_url).hostname or "").lower()
+        api_key = saved_key if (same_host and saved_key not in PLACEHOLDER_KEYS | {DEFAULT_FREE_API_KEY, "ollama"}) else ""
+
+    if not keyless and api_key in PLACEHOLDER_KEYS:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "请先输入该平台的 API Key 再测试连接。"})
+
+    t0 = time.perf_counter()
+    try:
+        client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=12.0, max_retries=0)
+        completion = await client.chat.completions.create(
+            model=model,
+            max_tokens=16,
+            temperature=0,
+            messages=[{"role": "user", "content": "Reply with OK"}],
+        )
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        reply = (completion.choices[0].message.content or "").strip()
+        return JSONResponse(
+            content={
+                "ok": True,
+                "latency_ms": latency_ms,
+                "message": f"连接成功（{latency_ms} ms，模型 {model} 响应正常）" + (f"：{reply[:24]}" if reply else ""),
+            }
+        )
+    except Exception as exc:
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        err_text = str(exc)
+        low = err_text.lower()
+        if "401" in err_text or "authentication" in low or "invalid api key" in low or "incorrect api key" in low:
+            msg = "认证失败 (401)：API Key 无效或已过期，请检查密钥是否完整复制。"
+        elif "402" in err_text or "429" in err_text or "free_limit" in low or "rate limit" in low:
+            msg = "触发限频 (402/429)：公共免费通道约每 45 秒限 1 次，稍候重试或切换智谱 glm-4-flash 等免费个人 Key。"
+        elif "404" in err_text or "model_not_found" in low or "not found" in low:
+            msg = f"接口或模型不存在 (404)：请核对 Base URL 与模型名「{model}」是否匹配。"
+        elif "timeout" in low or "timed out" in low:
+            msg = "连接超时（>12s）：请检查网络连接或代理设置。"
+        elif "connect" in low or "connection" in low:
+            msg = "无法建立连接：请检查 Base URL 地址；如使用本地 Ollama，请确认 Ollama 服务已启动。"
+        else:
+            msg = f"连接失败（{type(exc).__name__}）：{err_text[:140]}"
+        return JSONResponse(content={"ok": False, "latency_ms": latency_ms, "message": msg})
 
 
 @app.get("/api/chapters")
@@ -467,6 +854,8 @@ async def generate_scaffold(payload: ScaffoldRequest) -> JSONResponse:
 
     timeout_seconds = _get_timeout_seconds()
     saw_leakage = False
+    saw_rate_limit = False
+    saw_auth_error = False
     errors: list[str] = []
 
     for provider in providers:
@@ -481,7 +870,10 @@ async def generate_scaffold(payload: ScaffoldRequest) -> JSONResponse:
             )
             return JSONResponse(
                 content=result.model_dump(),
-                headers={"X-Provider-Used": provider.name},
+                headers={
+                    "X-Provider-Used": provider.name,
+                    "X-Model-Used": provider.model,
+                },
             )
         except LeakageInterceptError as exc:
             saw_leakage = True
@@ -491,6 +883,12 @@ async def generate_scaffold(payload: ScaffoldRequest) -> JSONResponse:
             logger.warning("通道 [%s] JSON 契约解析失败，准备切换备通道: %s", provider.name, exc)
             errors.append(f"{provider.name}: invalid_json")
         except Exception as exc:
+            err_str = str(exc)
+            low = err_str.lower()
+            if "402" in err_str or "429" in err_str or "free_limit" in low or "rate limit" in low:
+                saw_rate_limit = True
+            elif "401" in err_str or "authentication" in low or "invalid api key" in low:
+                saw_auth_error = True
             logger.warning("通道 [%s] 调用失败或超时，准备切换备通道: %s", provider.name, exc)
             errors.append(f"{provider.name}: {type(exc).__name__}")
 
@@ -508,12 +906,32 @@ async def generate_scaffold(payload: ScaffoldRequest) -> JSONResponse:
             headers={"X-Provider-Used": "safety-guard"},
         )
 
+    if saw_rate_limit:
+        logger.warning("模型通道触发频率限制: %s", "; ".join(errors))
+        return JSONResponse(
+            status_code=429,
+            content={
+                "error": "RATE_LIMITED",
+                "message": "公共免费通道触发了频率限制（约每 45 秒 1 次）。请稍候再试，或点击右上角「API 接入」一键切换智谱 glm-4-flash / 硅基流动等免费个人 Key。",
+            },
+        )
+
+    if saw_auth_error:
+        logger.warning("模型通道认证失败: %s", "; ".join(errors))
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": "AUTH_FAILED",
+                "message": "当前 API 密钥无效或无权访问该模型。请点击右上角「API 接入」核对密钥，或恢复免 Key 免费默认通道。",
+            },
+        )
+
     logger.error("所有模型通道均失败: %s", "; ".join(errors))
     return JSONResponse(
         status_code=503,
         content={
             "error": "ALL_PROVIDERS_FAILED",
-            "message": "当前主/备 AI 通道均连接超时或不可用，请检查网络及 .env 配置后稍后重试。",
+            "message": "当前 AI 通道连接超时或不可用，请检查网络，或点击右上角「API 接入」切换免费通道 / 开启离线演示模式。",
         },
     )
 

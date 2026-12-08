@@ -427,6 +427,62 @@
       box-shadow: 0 0 0 3px rgba(235, 87, 87, 0.25);
     }
 
+    /* 单行配置输入框（与 .lin-textarea 保持同一视觉家族） */
+    .lin-input {
+      width: 100%;
+      height: 34px;
+      border-radius: 6px;
+      border: 1px solid var(--line-1);
+      background: var(--bg-inset);
+      padding: 0 10px;
+      font-size: 12px;
+      line-height: 20px;
+      font-weight: 400;
+      color: var(--fg-1);
+      transition: border-color 120ms ease, box-shadow 120ms ease;
+    }
+
+    .lin-input::placeholder {
+      color: var(--fg-3);
+      opacity: 0.6;
+    }
+
+    .lin-input:hover:not(:disabled) {
+      border-color: var(--line-2);
+    }
+
+    .lin-input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-ring);
+    }
+
+    .lin-input:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    /* API 服务商预设卡片 */
+    .lin-preset-card {
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--line-1);
+      background: var(--bg-elevated);
+      transition: border-color 120ms ease, background-color 120ms ease;
+      cursor: pointer;
+    }
+
+    .lin-preset-card:hover {
+      border-color: var(--line-2);
+      background: var(--bg-hover);
+    }
+
+    .lin-preset-card.active {
+      border-color: var(--accent);
+      background: rgba(94, 106, 210, 0.12);
+    }
+
     /* 健康状态连通柔光 */
     .health-dot-ok {
       background: var(--ok);
@@ -842,14 +898,32 @@
           </div>
         </div>
 
-        <!-- 右侧：通道 chip + 无框状态点 + ghost 图标设置 -->
-        <div class="flex items-center gap-3 shrink-0 relative">
+        <!-- 右侧：通道 chip + 状态指示 + API 接入按钮 + ghost 图标设置 -->
+        <div class="flex items-center gap-2.5 shrink-0 relative">
           <span id="meta-provider" class="hidden px-2 py-0.5 rounded-xs bg-white/[0.04] border border-line1 text-fg3 text-xs"></span>
 
-          <span id="health-badge" class="hidden sm:inline-flex items-center gap-2 text-xs text-fg3">
-            <span id="health-dot" class="w-1.5 h-1.5 rounded-full bg-fg4"></span>
-            <span id="health-text">检测通道...</span>
-          </span>
+          <button
+            id="health-badge"
+            type="button"
+            title="点击配置或切换模型 API"
+            class="hidden sm:inline-flex items-center gap-2 px-2 py-1 rounded-sm text-xs text-fg3 hover:text-fg1 hover:bg-white/[0.04] transition-colors cursor-pointer"
+          >
+            <span id="health-dot" class="w-1.5 h-1.5 rounded-full bg-fg4 shrink-0"></span>
+            <span id="health-text" class="truncate max-w-[180px]">检测通道...</span>
+          </button>
+
+          <button
+            id="api-config-btn"
+            type="button"
+            title="配置模型 API 接入"
+            aria-label="API 接入"
+            class="lin-btn lin-btn-sm lin-btn-normal"
+          >
+            <svg class="w-3.5 h-3.5 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" />
+            </svg>
+            <span>API 接入</span>
+          </button>
 
           <button
             id="settings-btn"
@@ -874,6 +948,14 @@
             </div>
 
             <div class="divide-y divide-[var(--line-1)]">
+              <div class="px-4 py-3 flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-sm text-fg1">模型 API 通道</div>
+                  <p class="text-xs text-fg3 mt-0.5">默认免 Key 免费通道，支持切换自有 Key。</p>
+                </div>
+                <button id="settings-open-api-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal shrink-0">配置</button>
+              </div>
+
               <div class="px-4 py-3 flex items-start justify-between gap-3">
                 <div>
                   <div class="text-sm text-fg1">顶部高光与毛玻璃</div>
@@ -1000,8 +1082,9 @@
               <h3 id="notice-title" class="text-base font-medium text-fg1"></h3>
             </div>
             <p id="notice-message" class="text-base text-fg3 whitespace-pre-line pl-4 border-l border-line2"></p>
-            <div class="pt-1 pl-4">
+            <div class="pt-1 pl-4 flex items-center gap-2 flex-wrap">
               <button id="notice-back-btn" type="button" class="lin-btn lin-btn-normal">返回修改输入</button>
+              <button id="notice-api-btn" type="button" class="hidden lin-btn lin-btn-normal">配置 / 切换 API</button>
             </div>
           </div>
         </div>
@@ -1159,6 +1242,104 @@
     </div>
   </div>
 
+  <!-- ==================== 模型 API 接入配置弹窗 ==================== -->
+  <div id="api-modal" class="hidden fixed inset-0 z-50 lin-modal-backdrop flex items-center justify-center p-4">
+    <div class="lin-modal-panel w-full max-w-[560px] max-h-[90vh] flex flex-col overflow-hidden">
+      <!-- 弹窗顶栏 -->
+      <div class="px-5 h-12 border-b border-line1 bg-panel flex items-center justify-between gap-3 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="text-base font-medium text-fg1 truncate">模型 API 接入配置</span>
+          <span id="api-modal-current-badge" class="hidden sm:inline-flex px-2 py-0.5 rounded-xs bg-white/[0.04] border border-line1 text-xs text-fg3 truncate max-w-[200px]"></span>
+        </div>
+        <button id="api-modal-close-btn" type="button" class="lin-ghost-btn shrink-0">
+          <span>关闭</span>
+          <kbd class="lin-kbd">Esc</kbd>
+        </button>
+      </div>
+
+      <!-- 弹窗主体 -->
+      <div class="p-5 overflow-y-auto space-y-4">
+        <!-- 1. 预设服务商快捷切换 -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs text-fg3">选择免费 / OpenAI 兼容服务商预设</span>
+            <span class="text-xs text-fg4">保存后实时生效，无需重启</span>
+          </div>
+          <div id="api-preset-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+          <div id="api-preset-note-bar" class="mt-2.5 px-3 py-2 rounded-sm bg-inset border border-line1 text-xs text-fg3 flex items-center justify-between gap-2 flex-wrap">
+            <span id="api-preset-note"></span>
+            <a id="api-preset-key-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden text-accent hover:underline shrink-0">免费获取 Key ↗</a>
+          </div>
+        </div>
+
+        <!-- 2. 接口参数表单 -->
+        <div class="space-y-3">
+          <div>
+            <label for="api-base-url" class="block text-xs text-fg3 mb-1.5">Base URL（OpenAI 兼容地址）</label>
+            <input id="api-base-url" type="text" class="lin-input font-mono" placeholder="https://text.pollinations.ai/openai/v1" autocomplete="off" spellcheck="false" />
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="api-model" class="block text-xs text-fg3 mb-1.5">Model 名称</label>
+              <input id="api-model" type="text" class="lin-input font-mono" placeholder="openai-fast" autocomplete="off" spellcheck="false" />
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <label for="api-key" class="text-xs text-fg3">API Key</label>
+                <button id="api-key-clear-btn" type="button" class="hidden text-xs text-fg3 hover:text-err transition-colors cursor-pointer">清除已存密钥</button>
+              </div>
+              <div class="relative flex items-center">
+                <input id="api-key" type="password" class="lin-input font-mono pr-8" placeholder="免 Key 预设可留空" autocomplete="off" spellcheck="false" />
+                <button id="api-key-eye-btn" type="button" title="显示/隐藏密钥" aria-label="显示/隐藏密钥" class="absolute right-2 text-fg4 hover:text-fg2 transition-colors cursor-pointer">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <p id="api-key-status-hint" class="text-xs text-fg3"></p>
+        </div>
+
+        <!-- 3. 离线演示模式开关 -->
+        <div class="px-3.5 py-3 rounded-md bg-elevated border border-line1 flex items-center justify-between gap-3">
+          <div>
+            <div class="text-sm text-fg1">离线演示模式（Mock Mode）</div>
+            <p class="text-xs text-fg3 mt-0.5">不请求外部接口，本地立即演示四件套、防套话拦截与导图降级态。</p>
+          </div>
+          <button
+            id="api-mock-toggle"
+            type="button"
+            role="switch"
+            aria-checked="false"
+            class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full bg-white/[0.12] transition-colors duration-150"
+          >
+            <span
+              id="api-mock-knob"
+              class="pointer-events-none inline-block h-4 w-4 mt-0.5 ml-0.5 transform rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.4)] transition duration-150 translate-x-0"
+            ></span>
+          </button>
+        </div>
+
+        <!-- 4. 连接测试与保存反馈 -->
+        <div id="api-feedback" class="hidden px-3 py-2.5 rounded-sm border text-xs leading-5"></div>
+      </div>
+
+      <!-- 弹窗底栏 -->
+      <div class="px-5 py-3 border-t border-line1 bg-panel flex items-center justify-between gap-2 flex-wrap shrink-0">
+        <button id="api-reset-btn" type="button" class="lin-ghost-btn text-xs">恢复免 Key 免费默认</button>
+        <div class="flex items-center gap-2">
+          <button id="api-test-btn" type="button" class="lin-btn lin-btn-normal">测试连接</button>
+          <button id="api-save-btn" type="button" class="lin-btn-primary h-8 px-4 text-xs">保存并生效</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
     // =========================================================================
     // 常量与状态
@@ -1221,6 +1402,11 @@
 
     let selectedChapter = CHAPTERS[1].name;
     let isMockMode = false;
+    let activePrimaryLabel = "Pollinations 免费 · openai-fast";
+    let apiConfigState = null;
+    let selectedApiPresetId = "pollinations";
+    let apiModalMockFlag = false;
+    let apiKeyClearedFlag = false;
     let rawSkeletonCode = "";
     let latestMermaidSvg = "";
     let latestFlowMeta = null;
@@ -1270,14 +1456,36 @@
     const el = {
       headerSubtitle: document.getElementById("header-subtitle"),
       headerResultMeta: document.getElementById("header-result-meta"),
+      healthBadge: document.getElementById("health-badge"),
       healthDot: document.getElementById("health-dot"),
       healthText: document.getElementById("health-text"),
+      apiConfigBtn: document.getElementById("api-config-btn"),
       settingsBtn: document.getElementById("settings-btn"),
       settingsPopover: document.getElementById("settings-popover"),
       settingsCloseBtn: document.getElementById("settings-close-btn"),
+      settingsOpenApiBtn: document.getElementById("settings-open-api-btn"),
       glassToggleBtn: document.getElementById("glass-toggle-btn"),
       glassToggleKnob: document.getElementById("glass-toggle-knob"),
       clearDraftBtn: document.getElementById("clear-draft-btn"),
+
+      apiModal: document.getElementById("api-modal"),
+      apiModalCloseBtn: document.getElementById("api-modal-close-btn"),
+      apiModalCurrentBadge: document.getElementById("api-modal-current-badge"),
+      apiPresetGrid: document.getElementById("api-preset-grid"),
+      apiPresetNote: document.getElementById("api-preset-note"),
+      apiPresetKeyLink: document.getElementById("api-preset-key-link"),
+      apiBaseUrl: document.getElementById("api-base-url"),
+      apiModel: document.getElementById("api-model"),
+      apiKey: document.getElementById("api-key"),
+      apiKeyEyeBtn: document.getElementById("api-key-eye-btn"),
+      apiKeyClearBtn: document.getElementById("api-key-clear-btn"),
+      apiKeyStatusHint: document.getElementById("api-key-status-hint"),
+      apiMockToggle: document.getElementById("api-mock-toggle"),
+      apiMockKnob: document.getElementById("api-mock-knob"),
+      apiFeedback: document.getElementById("api-feedback"),
+      apiResetBtn: document.getElementById("api-reset-btn"),
+      apiTestBtn: document.getElementById("api-test-btn"),
+      apiSaveBtn: document.getElementById("api-save-btn"),
 
       chapterList: document.getElementById("chapter-list"),
       chapterScopeHint: document.getElementById("chapter-scope-hint"),
@@ -1303,6 +1511,7 @@
       noticeTitle: document.getElementById("notice-title"),
       noticeMessage: document.getElementById("notice-message"),
       noticeBackBtn: document.getElementById("notice-back-btn"),
+      noticeApiBtn: document.getElementById("notice-api-btn"),
 
       metaChapter: document.getElementById("meta-chapter"),
       metaBlanks: document.getElementById("meta-blanks"),
@@ -1457,6 +1666,7 @@
         : "w-2 h-2 rounded-full bg-err";
       el.noticeTitle.textContent = title;
       el.noticeMessage.textContent = message;
+      el.noticeApiBtn.classList.toggle("hidden", kind !== "error");
       switchRightState("notice");
     }
 
@@ -1881,15 +2091,15 @@
       });
     }
 
-    async function renderScaffoldResult(data, chapter, providerUsed, elapsedSec) {
+    async function renderScaffoldResult(data, chapter, providerUsed, modelUsed, elapsedSec) {
       el.metaChapter.textContent = chapter;
       const blankCount = (data.skeleton_code || "").split("[空").length - 1;
       el.metaBlanks.textContent = `挖空 ${blankCount} 处`;
       el.metaLatency.textContent = `${elapsedSec.toFixed(1)}s`;
 
       const providerLabelMap = {
-        primary: "primary · deepseek",
-        backup: "backup (failover)",
+        primary: activePrimaryLabel || (modelUsed ? `primary · ${modelUsed}` : "primary"),
+        backup: modelUsed ? `backup · ${modelUsed}` : "backup (failover)",
         mock: "mock · offline",
         "safety-guard": "safety-guard"
       };
@@ -1976,13 +2186,19 @@
 
         const elapsedSec = (performance.now() - startedAt) / 1000;
         const providerUsed = resp.headers.get("X-Provider-Used") || "";
+        const modelUsed = resp.headers.get("X-Model-Used") || "";
         const data = await resp.json().catch(() => null);
 
         if (!resp.ok) {
           const errMsg = (data && data.message) || `请求失败（状态码 ${resp.status}），请稍后重试。`;
+          const errTitle = resp.status === 400
+            ? "请检查输入内容"
+            : resp.status === 429
+              ? "免费公共通道触发限频"
+              : "服务暂时不可用";
           showNoticeCard({
             kind: "error",
-            title: resp.status === 400 ? "请检查输入内容" : "服务暂时不可用",
+            title: errTitle,
             message: errMsg
           });
           return;
@@ -2006,7 +2222,7 @@
           return;
         }
 
-        await renderScaffoldResult(data, selectedChapter, providerUsed, elapsedSec);
+        await renderScaffoldResult(data, selectedChapter, providerUsed, modelUsed, elapsedSec);
       } catch {
         showNoticeCard({
           kind: "error",
@@ -2026,6 +2242,245 @@
     }
 
     // =========================================================================
+    // 模型 API 接入配置弹窗（默认免 Key 免费通道，支持一键换国内免费 Key）
+    // =========================================================================
+    function applyApiMockSwitch(enabled) {
+      apiModalMockFlag = Boolean(enabled);
+      el.apiMockToggle.setAttribute("aria-checked", String(apiModalMockFlag));
+      if (apiModalMockFlag) {
+        el.apiMockToggle.classList.remove("bg-white/[0.12]");
+        el.apiMockToggle.classList.add("bg-accent");
+        el.apiMockKnob.classList.remove("translate-x-0");
+        el.apiMockKnob.classList.add("translate-x-4");
+      } else {
+        el.apiMockToggle.classList.remove("bg-accent");
+        el.apiMockToggle.classList.add("bg-white/[0.12]");
+        el.apiMockKnob.classList.remove("translate-x-4");
+        el.apiMockKnob.classList.add("translate-x-0");
+      }
+    }
+
+    function showApiFeedback(type, message) {
+      if (!message) {
+        el.apiFeedback.classList.add("hidden");
+        return;
+      }
+      el.apiFeedback.classList.remove(
+        "hidden",
+        "bg-ok/10", "text-ok", "border-ok/30",
+        "bg-err/10", "text-err", "border-err/30",
+        "bg-[var(--blank-soft)]", "text-blank", "border-[var(--blank-line)]"
+      );
+      if (type === "ok") {
+        el.apiFeedback.classList.add("bg-ok/10", "text-ok", "border-ok/30");
+      } else if (type === "error") {
+        el.apiFeedback.classList.add("bg-err/10", "text-err", "border-err/30");
+      } else {
+        el.apiFeedback.classList.add("bg-[var(--blank-soft)]", "text-blank", "border-[var(--blank-line)]");
+      }
+      el.apiFeedback.textContent = message;
+    }
+
+    function syncApiKeyHint() {
+      const presets = (apiConfigState && apiConfigState.presets) || [];
+      const presetObj = presets.find((p) => p.id === selectedApiPresetId);
+      const urlVal = el.apiBaseUrl.value.trim().toLowerCase();
+      const isKeyless = (presetObj && !presetObj.requires_key)
+        || urlVal.includes("text.pollinations.ai")
+        || urlVal.includes("localhost")
+        || urlVal.includes("127.0.0.1");
+
+      const savedSamePreset = apiConfigState
+        && apiConfigState.preset === selectedApiPresetId
+        && apiConfigState.has_api_key
+        && apiConfigState.requires_key
+        && !apiKeyClearedFlag;
+
+      if (isKeyless) {
+        el.apiKey.placeholder = "当前预设免 Key，可直接留空";
+        el.apiKeyStatusHint.textContent = "该免费通道无需填写 API Key，保存即可直接使用。";
+        el.apiKeyClearBtn.classList.add("hidden");
+      } else if (savedSamePreset) {
+        el.apiKey.placeholder = `已保存 (${apiConfigState.api_key_masked})，留空保持不变`;
+        el.apiKeyStatusHint.textContent = `本地 .env 已保存密钥（${apiConfigState.api_key_masked}），仅存本机，不上传云端。`;
+        el.apiKeyClearBtn.classList.remove("hidden");
+      } else {
+        el.apiKey.placeholder = "粘贴你的 API Key（如 sk-...）";
+        el.apiKeyStatusHint.textContent = "密钥仅保存于本机同级 .env 文件中，界面绝不回显明文。";
+        el.apiKeyClearBtn.classList.add("hidden");
+      }
+    }
+
+    function renderApiPresets() {
+      const presets = (apiConfigState && apiConfigState.presets) || [];
+      el.apiPresetGrid.innerHTML = "";
+      presets.forEach((p) => {
+        const active = p.id === selectedApiPresetId;
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = active ? "lin-preset-card active" : "lin-preset-card";
+        const badgeCls = p.id === "pollinations"
+          ? "text-blank bg-[var(--blank-soft)] border-[var(--blank-line)]"
+          : "text-fg3 bg-white/[0.04] border-line1";
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-1.5">
+            <span class="text-xs font-medium text-fg1 truncate">${escapeHtml(p.label)}</span>
+          </div>
+          <div class="mt-1.5 inline-flex px-1.5 py-0.5 rounded-xs border text-2xs ${badgeCls}">${escapeHtml(p.badge)}</div>
+        `;
+        card.addEventListener("click", () => {
+          selectedApiPresetId = p.id;
+          apiKeyClearedFlag = false;
+          el.apiKey.value = "";
+          if (p.base_url) el.apiBaseUrl.value = p.base_url;
+          if (p.model) el.apiModel.value = p.model;
+          if (p.id === "custom" && apiConfigState && apiConfigState.preset !== "custom") {
+            el.apiBaseUrl.value = "";
+            el.apiModel.value = "";
+          }
+          renderApiPresets();
+          showApiFeedback("", "");
+        });
+        el.apiPresetGrid.appendChild(card);
+      });
+
+      const current = presets.find((p) => p.id === selectedApiPresetId);
+      if (current) {
+        el.apiPresetNote.textContent = current.note || "";
+        if (current.key_url) {
+          el.apiPresetKeyLink.href = current.key_url;
+          el.apiPresetKeyLink.classList.remove("hidden");
+        } else {
+          el.apiPresetKeyLink.classList.add("hidden");
+        }
+      }
+      syncApiKeyHint();
+    }
+
+    async function openApiModal() {
+      toggleSettingsPopover(false);
+      showApiFeedback("", "");
+      apiKeyClearedFlag = false;
+      el.apiKey.value = "";
+      el.apiKey.type = "password";
+      el.apiModal.classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+
+      try {
+        const resp = await fetch("/api/config");
+        apiConfigState = await resp.json();
+        selectedApiPresetId = apiConfigState.preset || "pollinations";
+        el.apiBaseUrl.value = apiConfigState.base_url || "";
+        el.apiModel.value = apiConfigState.model || "";
+        el.apiModalCurrentBadge.textContent = apiConfigState.mock_mode
+          ? "当前：离线演示"
+          : (apiConfigState.provider_label || "");
+        applyApiMockSwitch(Boolean(apiConfigState.mock_mode));
+        renderApiPresets();
+      } catch {
+        showApiFeedback("error", "无法读取本地服务配置，请确认「C语起手式」后端正在运行。");
+      }
+    }
+
+    function closeApiModal() {
+      el.apiModal.classList.add("hidden");
+      document.body.style.overflow = "";
+    }
+
+    async function handleTestApi() {
+      el.apiTestBtn.disabled = true;
+      el.apiTestBtn.textContent = "测试中...";
+      showApiFeedback("warn", "正在发送轻量连通性探针（超时 12 秒）...");
+      try {
+        const resp = await fetch("/api/config/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            base_url: el.apiBaseUrl.value.trim(),
+            model: el.apiModel.value.trim(),
+            api_key: el.apiKey.value.trim() || null
+          })
+        });
+        const data = await resp.json();
+        showApiFeedback(data.ok ? "ok" : "error", data.message || (data.ok ? "连接成功" : "连接失败"));
+      } catch {
+        showApiFeedback("error", "无法访问本地服务，请检查服务是否运行。");
+      } finally {
+        el.apiTestBtn.disabled = false;
+        el.apiTestBtn.textContent = "测试连接";
+      }
+    }
+
+    async function handleSaveApi() {
+      el.apiSaveBtn.disabled = true;
+      el.apiSaveBtn.textContent = "保存中...";
+      showApiFeedback("", "");
+      try {
+        const resp = await fetch("/api/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            base_url: el.apiBaseUrl.value.trim(),
+            model: el.apiModel.value.trim(),
+            api_key: el.apiKey.value.trim() || null,
+            clear_api_key: apiKeyClearedFlag,
+            mock_mode: apiModalMockFlag
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showApiFeedback("error", data.message || "保存失败，请检查配置项。");
+          return;
+        }
+        apiConfigState = data.config;
+        apiKeyClearedFlag = false;
+        el.apiKey.value = "";
+        el.apiModalCurrentBadge.textContent = apiConfigState.mock_mode
+          ? "当前：离线演示"
+          : (apiConfigState.provider_label || "");
+        renderApiPresets();
+        await checkHealth();
+        showApiFeedback("ok", apiConfigState.mock_mode
+          ? "已切换为离线演示模式并保存，立即生效。"
+          : `已保存并切换至「${apiConfigState.provider_label}」，下一次生成立即生效。`);
+      } catch {
+        showApiFeedback("error", "保存请求失败，请检查本地服务是否运行。");
+      } finally {
+        el.apiSaveBtn.disabled = false;
+        el.apiSaveBtn.textContent = "保存并生效";
+      }
+    }
+
+    async function handleResetApi() {
+      el.apiResetBtn.disabled = true;
+      try {
+        const resp = await fetch("/api/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reset_default: true })
+        });
+        const data = await resp.json();
+        if (resp.ok && data.config) {
+          apiConfigState = data.config;
+          selectedApiPresetId = apiConfigState.preset || "pollinations";
+          apiKeyClearedFlag = false;
+          el.apiKey.value = "";
+          el.apiBaseUrl.value = apiConfigState.base_url || "";
+          el.apiModel.value = apiConfigState.model || "";
+          el.apiModalCurrentBadge.textContent = apiConfigState.provider_label || "";
+          applyApiMockSwitch(false);
+          renderApiPresets();
+          await checkHealth();
+          showApiFeedback("ok", "已恢复默认 Pollinations 免 Key 免费通道（openai-fast）。");
+        }
+      } catch {
+        showApiFeedback("error", "恢复默认失败，请检查本地服务状态。");
+      } finally {
+        el.apiResetBtn.disabled = false;
+      }
+    }
+
+    // =========================================================================
     // 健康检测与事件绑定
     // =========================================================================
     async function checkHealth() {
@@ -2033,22 +2488,46 @@
         const resp = await fetch("/api/health");
         const info = await resp.json();
         isMockMode = Boolean(info.mock_mode);
+        activePrimaryLabel = info.primary_label || (info.primary_model ? `AI · ${info.primary_model}` : "AI 就绪");
         if (isMockMode) {
-          el.healthDot.className = "w-1.5 h-1.5 rounded-full bg-blank";
+          el.healthDot.className = "w-1.5 h-1.5 rounded-full bg-blank shrink-0";
           el.healthText.textContent = "离线演示模式";
         } else if (Array.isArray(info.configured_providers) && info.configured_providers.length > 0) {
-          el.healthDot.className = "w-1.5 h-1.5 rounded-full health-dot-ok";
-          el.healthText.textContent = `AI 就绪 (${info.configured_providers.length} 路)`;
+          el.healthDot.className = "w-1.5 h-1.5 rounded-full health-dot-ok shrink-0";
+          el.healthText.textContent = activePrimaryLabel;
         } else {
-          el.healthDot.className = "w-1.5 h-1.5 rounded-full bg-err";
-          el.healthText.textContent = "待配置 .env";
+          el.healthDot.className = "w-1.5 h-1.5 rounded-full bg-err shrink-0";
+          el.healthText.textContent = "点击配置 API";
         }
       } catch {
-        el.healthDot.className = "w-1.5 h-1.5 rounded-full bg-err";
+        el.healthDot.className = "w-1.5 h-1.5 rounded-full bg-err shrink-0";
         el.healthText.textContent = "服务未连接";
       }
       renderQuickSamples();
     }
+
+    el.apiConfigBtn.addEventListener("click", openApiModal);
+    el.healthBadge.addEventListener("click", openApiModal);
+    el.settingsOpenApiBtn.addEventListener("click", openApiModal);
+    el.noticeApiBtn.addEventListener("click", openApiModal);
+    el.apiModalCloseBtn.addEventListener("click", closeApiModal);
+    el.apiModal.addEventListener("click", (e) => {
+      if (e.target === el.apiModal) closeApiModal();
+    });
+    el.apiBaseUrl.addEventListener("input", syncApiKeyHint);
+    el.apiKeyEyeBtn.addEventListener("click", () => {
+      el.apiKey.type = el.apiKey.type === "password" ? "text" : "password";
+    });
+    el.apiKeyClearBtn.addEventListener("click", () => {
+      apiKeyClearedFlag = true;
+      el.apiKey.value = "";
+      syncApiKeyHint();
+      showApiFeedback("warn", "已标记清除密钥，点击「保存并生效」后生效。");
+    });
+    el.apiMockToggle.addEventListener("click", () => applyApiMockSwitch(!apiModalMockFlag));
+    el.apiTestBtn.addEventListener("click", handleTestApi);
+    el.apiSaveBtn.addEventListener("click", handleSaveApi);
+    el.apiResetBtn.addEventListener("click", handleResetApi);
 
     el.settingsBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -2115,6 +2594,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         toggleSettingsPopover(false);
+        if (!el.apiModal.classList.contains("hidden")) closeApiModal();
         if (!el.flowModal.classList.contains("hidden")) closeFlowModal();
       }
     });
