@@ -8,11 +8,16 @@
 
 *只搭骨架、启迪思路，绝不直接泄露完整作业源码*
 
+[![Release](https://img.shields.io/github/v/release/Dieci-Faust/C-graph-design?label=Release&color=5E6AD2)](https://github.com/Dieci-Faust/C-graph-design/releases/latest)
 [![CI](https://github.com/Dieci-Faust/C-graph-design/actions/workflows/ci.yml/badge.svg)](https://github.com/Dieci-Faust/C-graph-design/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)
 ![Standard](https://img.shields.io/badge/C-C99-5E6AD2)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
+
+<br />
+
+**[下载 Windows 免配置桌面版（Releases）→](https://github.com/Dieci-Faust/C-graph-design/releases/latest)** · [查看全部历史版本](https://github.com/Dieci-Faust/C-graph-design/releases)
 
 </div>
 
@@ -91,7 +96,20 @@ C-graph-design/
 
 ## 快速开始
 
-### 1. 克隆项目并安装依赖
+### 方式一：直接下载桌面版（推荐 · 免安装 Python）
+
+无需配置开发环境，直接前往 **[GitHub Releases 最新版本页面](https://github.com/Dieci-Faust/C-graph-design/releases/latest)** 下载 Windows 发行包：
+
+- **便携完整包（推荐）**：下载 `C-Scaffold-*-windows-x64.zip`，解压后双击 `C语起手式.exe` 即可启动（自带 `.env.example` 与可热编辑的 `skills/` 目录）。
+- **单文件体验版**：下载 `C-Scaffold-*-windows-x64.exe`，双击直接运行（内置免费公共 AI 通道，亦可在界面右上角 **「API 接入」** 一键切换智谱 / 硅基流动 / DeepSeek / Ollama）。
+
+> 也可以前往 [全部版本列表（Releases）](https://github.com/Dieci-Faust/C-graph-design/releases) 查看更新日志与 SHA-256 校验值。
+
+---
+
+### 方式二：源码运行（开发调试 / macOS & Linux）
+
+#### 1. 克隆项目并安装依赖
 
 ```bash
 git clone https://github.com/Dieci-Faust/C-graph-design.git
@@ -109,13 +127,13 @@ python -m venv .venv
   pip install -r requirements.txt
   ```
 
-### 2. 模型 API 配置（默认免 Key 免费开箱即用）
+#### 2. 模型 API 配置（默认免 Key 免费开箱即用）
 
 - **默认免 Key 免费通道**：无需任何配置或 API Key，启动后默认使用 **Pollinations 公共免费通道**（`openai-fast`，公共 IP 约每 45 秒限频 1 次）。
 - **界面可视化一键切换（推荐）**：启动后点击网页右上角 **「API 接入」**，即可一键切换至 **智谱 BigModel `glm-4-flash`（官方永久免费）**、**硅基流动 `Qwen/Qwen3-8B`（免费）**、**DeepSeek**、**本地 Ollama** 或任意 OpenAI 兼容接口，支持实时测速与切换离线演示模式，保存即刻生效并自动写入本地 `.env`（已被 `.gitignore` 忽略，绝不入库）。
 - **手动配置 `.env`（可选）**：也可复制 [`.env.example`](./.env.example) 为 `.env` 手动编辑。
 
-### 3. 启动本地服务
+#### 3. 启动本地服务
 
 ```powershell
 # 直接启动（默认使用免 Key 免费通道或你已保存的 .env 配置）
@@ -127,16 +145,16 @@ $env:MOCK_MODE="true"; .\.venv\Scripts\python.exe -m uvicorn backend.main:app --
 
 启动后在浏览器访问：**http://127.0.0.1:8000**
 
-### 4. 可选：打包 Windows 一键启动 `.exe`
+#### 4. 可选：本地自行打包 Windows `.exe`
 
-若需生成双击即用的桌面启动包（适合分享给非开发背景的同学直接体验，支持防多开自动复用、8000–8020 端口自动避让与外部 `skills/` 热读取）：
+若需本地重新生成双击即用的桌面安装包（支持防多开自动复用、8000–8020 端口自动避让与外部 `skills/` 热读取）：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\scripts\build_exe.ps1
 ```
 
-> 打包产物 `C语起手式.exe` 默认被 `.gitignore` 忽略，建议通过 GitHub Releases 分发而不直接提交至代码仓库。
+> 打包产物 `C语起手式.exe` 默认被 `.gitignore` 忽略，统一通过 [GitHub Releases](https://github.com/Dieci-Faust/C-graph-design/releases) 分发。
 
 ---
 
