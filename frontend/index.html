@@ -1,0 +1,2155 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>C语起手式（C-Scaffold）— C99 思维脚手架工作台</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" href="/assets/app_icon.png" />
+
+  <!-- Inter（拉丁与数字首选）+ MiSans（Regular 330 / Medium 380 / Semibold 520）+ JetBrains Mono（代码专用） -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/misans@4.0.0/lib/Normal/MiSans-Regular.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/misans@4.0.0/lib/Normal/MiSans-Medium.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/misans@4.0.0/lib/Normal/MiSans-Semibold.min.css" />
+
+  <!-- Tailwind CSS + 统一设计令牌与 MiSans 字重映射 -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            app: "var(--bg-app)",
+            panel: "var(--bg-panel)",
+            elevated: "var(--bg-elevated)",
+            inset: "var(--bg-inset)",
+            hover: "var(--bg-hover)",
+            fg1: "var(--fg-1)",
+            fg2: "var(--fg-2)",
+            fg3: "var(--fg-3)",
+            fg4: "var(--fg-4)",
+            accent: "var(--accent)",
+            "accent-hi": "var(--accent-hi)",
+            blank: "var(--blank)",
+            ok: "var(--ok)",
+            warn: "var(--warn)",
+            err: "var(--err)"
+          },
+          borderColor: {
+            line1: "var(--line-1)",
+            line2: "var(--line-2)",
+            line3: "var(--line-3)"
+          },
+          borderRadius: {
+            xs: "4px",
+            sm: "6px",
+            md: "8px",
+            lg: "12px"
+          },
+          /* MiSans 非标字重映射（330=Regular, 450->Medium 380 / Inter 500, 560->Semibold 520 / Inter 600）
+             若以后替换为标准字重中文字体，请改回 400 / 500 / 600 */
+          fontWeight: {
+            normal: "330",
+            medium: "450",
+            semibold: "560"
+          },
+          fontSize: {
+            "2xs": ["11px", "16px"], // 仅用于数字/英文，中文禁止使用
+            xs: ["12px", "20px"],    // 中文最小字号，仅用于元信息
+            sm: ["13px", "22px"],    // 说明文字、标签、导航
+            base: ["14px", "24px"],  // 正文、输入框
+            lg: ["16px", "26px"],
+            xl: ["20px", "30px"],
+            "2xl": ["26px", "36px"]
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Highlight.js（下方自定义低饱和 Linear 代码配色） -->
+  <script src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/highlight.min.js"></script>
+
+  <!-- Mermaid.js -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+
+  <style>
+    :root {
+      /* 背景层级 */
+      --bg-app:      #08090a;
+      --bg-panel:    #0f1011;
+      --bg-elevated: #151618;
+      --bg-hover:    #1a1b1e;
+      --bg-inset:    #0b0c0d;
+
+      /* 边框与顶部高光 */
+      --line-1: rgba(255, 255, 255, 0.06);
+      --line-2: rgba(255, 255, 255, 0.10);
+      --line-3: rgba(255, 255, 255, 0.16);
+      --hl-top: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+
+      /* 中性灰文字阶梯（--fg-3 针对中文细笔画提亮至 #959aa3；--fg-4 仅用于数字/图标/分隔符） */
+      --fg-1: #f7f8f8;
+      --fg-2: #d0d6e0;
+      --fg-3: #959aa3;
+      --fg-4: #62666d;
+
+      /* 唯一品牌强调色 */
+      --accent:      #5e6ad2;
+      --accent-hi:   #7c86e8;
+      --accent-soft: rgba(94, 106, 210, 0.14);
+      --accent-ring: rgba(94, 106, 210, 0.35);
+
+      /* 语义色（仅用于挖空与状态） */
+      --blank:      #e2b93b;
+      --blank-soft: rgba(226, 185, 59, 0.10);
+      --blank-line: rgba(226, 185, 59, 0.32);
+      --ok:   #4cb782;
+      --warn: #f2994a;
+      --err:  #eb5757;
+
+      /* 统一缓动 */
+      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg-app);
+      color: var(--fg-1);
+      font-family: "Inter", "MiSans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 13px;
+      line-height: 22px;
+      font-weight: 330;
+      font-synthesis: none;
+      letter-spacing: 0.01em;
+      font-feature-settings: "cv11", "ss01", "ss03";
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    h1, h2, h3 {
+      text-wrap: balance;
+    }
+
+    p {
+      text-wrap: pretty;
+    }
+
+    .text-xs, .text-sm {
+      letter-spacing: 0.02em;
+    }
+
+    code, pre, .font-mono {
+      font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+      font-variant-ligatures: none;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0;
+    }
+
+    .num-tabular {
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0;
+    }
+
+    /* 空态主标题极淡竖向渐变（无发光阴影） */
+    .hero-title-gradient {
+      background: linear-gradient(180deg, #f7f8f8 30%, #a8adb6 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    /* 全局键盘焦点环 */
+    :focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg-panel), 0 0 0 4px var(--accent-ring);
+    }
+
+    /* ==================== Linear App Shell 抬起主面板 ==================== */
+    .lin-shell-main {
+      background: var(--bg-panel);
+      border: 1px solid var(--line-1);
+      box-shadow: var(--hl-top), 0 0 0 1px rgba(0, 0, 0, 0.3);
+    }
+
+    .lin-subpanel {
+      background: var(--bg-inset);
+      border: 1px solid var(--line-1);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    /* ==================== 浮层与弹窗（仅在真实透底处保留毛玻璃） ==================== */
+    .lin-popover {
+      background: rgba(15, 16, 17, 0.88);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--line-3);
+      border-radius: 12px;
+      box-shadow: var(--hl-top), 0 16px 40px rgba(0, 0, 0, 0.6);
+      animation: popoverIn 140ms var(--ease) both;
+    }
+
+    .lin-modal-backdrop {
+      background: rgba(0, 0, 0, 0.6);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+
+    .lin-modal-panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--line-2);
+      border-radius: 12px;
+      box-shadow: var(--hl-top), 0 24px 64px rgba(0, 0, 0, 0.65);
+      animation: modalIn 180ms var(--ease) both;
+    }
+
+    /* ==================== 按钮体系（字重按 330/450 映射） ==================== */
+    .lin-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 450;
+      letter-spacing: 0.02em;
+      color: var(--fg-2);
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--line-1);
+      box-shadow: var(--hl-top);
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+      cursor: pointer;
+    }
+
+    .lin-btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.07);
+      border-color: var(--line-2);
+      color: var(--fg-1);
+    }
+
+    .lin-btn:active:not(:disabled) {
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .lin-btn-sm {
+      height: 24px;
+      padding: 0 8px;
+    }
+
+    .lin-btn-normal {
+      font-weight: 330;
+    }
+
+    .lin-btn-icon {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+    }
+
+    .lin-ghost-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 330;
+      color: var(--fg-3);
+      background: transparent;
+      border: 1px solid transparent;
+      transition: background-color 120ms ease, color 120ms ease;
+      cursor: pointer;
+    }
+
+    .lin-ghost-btn:hover {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--fg-1);
+    }
+
+    /* 主操作按钮（Linear 品牌靛蓝） */
+    .lin-btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 450;
+      letter-spacing: 0.02em;
+      color: #ffffff;
+      background: var(--accent);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.4);
+      transition: background-color 120ms ease, opacity 120ms ease;
+      cursor: pointer;
+    }
+
+    .lin-btn-primary:hover:not(:disabled) {
+      background: #6873dc;
+    }
+
+    .lin-btn-primary:active:not(:disabled) {
+      background: #5560c4;
+    }
+
+    .lin-btn-primary:disabled {
+      background: var(--bg-elevated);
+      color: var(--fg-3);
+      border-color: var(--line-1);
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+
+    /* 键帽 kbd（保留 JetBrains Mono 用于独立键帽；主按钮内用 Inter 显示 Ctrl ↵ 避免 Windows 符号回退怪异） */
+    .lin-kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 11px;
+      line-height: 16px;
+      color: var(--fg-3);
+      background: var(--bg-elevated);
+      border: 1px solid var(--line-2);
+      box-shadow: inset 0 -1px 0 var(--line-1);
+    }
+
+    .lin-kbd-on-accent {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 11px;
+      line-height: 16px;
+      font-weight: 450;
+      letter-spacing: 0;
+      color: rgba(255, 255, 255, 0.85);
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    /* 侧栏章节导航项（固定 28px，选中态配左侧 2px accent 竖条） */
+    .lin-nav-item {
+      position: relative;
+      width: 100%;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 330;
+      letter-spacing: 0.02em;
+      color: var(--fg-3);
+      background: transparent;
+      border: none;
+      transition: background-color 120ms ease, color 120ms ease;
+      cursor: pointer;
+    }
+
+    .lin-nav-item:hover {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--fg-1);
+    }
+
+    .lin-nav-item.active {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--fg-1);
+      font-weight: 450;
+    }
+
+    .lin-nav-item.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 5px;
+      bottom: 5px;
+      width: 2px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    /* 输入框（14px / 24px 中文舒适阅读） */
+    .lin-textarea {
+      width: 100%;
+      border-radius: 6px;
+      border: 1px solid var(--line-1);
+      background: var(--bg-inset);
+      padding: 10px 12px;
+      font-size: 14px;
+      line-height: 24px;
+      font-weight: 330;
+      letter-spacing: 0.01em;
+      color: var(--fg-1);
+      transition: border-color 120ms ease, box-shadow 120ms ease;
+      resize: vertical;
+    }
+
+    .lin-textarea::placeholder {
+      color: var(--fg-3);
+      opacity: 0.65;
+    }
+
+    .lin-textarea:hover {
+      border-color: var(--line-2);
+    }
+
+    .lin-textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-ring);
+    }
+
+    .lin-textarea.input-error {
+      border-color: var(--err);
+      box-shadow: 0 0 0 3px rgba(235, 87, 87, 0.25);
+    }
+
+    /* 健康状态连通柔光 */
+    .health-dot-ok {
+      background: var(--ok);
+      box-shadow: 0 0 0 3px rgba(76, 183, 130, 0.15);
+    }
+
+    /* ==================== 关闭高光/毛玻璃模式（body.glass-off） ==================== */
+    body.glass-off .lin-popover,
+    body.glass-off .lin-modal-backdrop {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+
+    body.glass-off .lin-popover {
+      background: var(--bg-elevated);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+
+    body.glass-off .lin-shell-main {
+      box-shadow: none;
+    }
+
+    body.glass-off .lin-btn {
+      background: var(--bg-elevated);
+      box-shadow: none;
+    }
+
+    body.glass-off .lin-btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      box-shadow: none;
+    }
+
+    body.glass-off .lin-btn-primary {
+      box-shadow: none;
+    }
+
+    /* ==================== 代码区（低饱和 Linear 语法配色 + Diff 挖空左色条） ==================== */
+    .lin-code-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 20px;
+      font-weight: 400;
+    }
+
+    .lin-code-table tr {
+      transition: background-color 100ms ease;
+    }
+
+    .lin-code-table tr:hover {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .lin-code-table td.ln {
+      width: 36px;
+      min-width: 36px;
+      padding: 0 10px 0 12px;
+      text-align: right;
+      color: var(--fg-4);
+      user-select: none;
+      vertical-align: top;
+    }
+
+    .lin-code-table td.lc {
+      padding: 0 16px 0 4px;
+      white-space: pre;
+      color: var(--fg-2);
+    }
+
+    .lin-code-table tr.has-blank {
+      background: var(--blank-soft);
+    }
+
+    .lin-code-table tr.has-blank:hover {
+      background: rgba(226, 185, 59, 0.13);
+    }
+
+    .lin-code-table tr.has-blank td.ln {
+      color: var(--blank);
+      box-shadow: inset 2px 0 0 var(--blank);
+    }
+
+    .blank-slot-pill {
+      display: inline-block;
+      background: var(--blank-soft);
+      color: var(--blank);
+      border: 1px solid var(--blank-line);
+      border-radius: 4px;
+      padding: 0 4px;
+      line-height: 18px;
+      font-weight: 450;
+    }
+
+    /* 低饱和 Linear 代码高亮 */
+    .hljs { background: transparent; color: var(--fg-2); }
+    .hljs-keyword, .hljs-type, .hljs-built_in { color: #c4a7e7; }
+    .hljs-string, .hljs-regexp { color: #a3d9a5; }
+    .hljs-number, .hljs-literal { color: #f0b37e; }
+    .hljs-comment, .hljs-quote { color: #5c626b; font-style: italic; }
+    .hljs-title, .hljs-title.function_ { color: #8fb8f0; }
+    .hljs-meta, .hljs-meta .hljs-keyword, .hljs-meta .hljs-string { color: #7f8792; }
+    .hljs-params, .hljs-variable { color: var(--fg-2); }
+    .hljs-operator, .hljs-punctuation { color: var(--fg-3); }
+
+    /* ==================== 流程图（克制点阵 + 清晰中文 + 无裁切胶囊连线标签） ==================== */
+    .flow-viewport {
+      overflow: auto;
+      cursor: grab;
+      user-select: none;
+      background-color: var(--bg-inset);
+      background-image: radial-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    .flow-viewport.dragging {
+      cursor: grabbing;
+    }
+
+    .flow-canvas {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      min-width: 100%;
+      width: max-content;
+      padding: 20px 16px;
+    }
+
+    .flow-canvas svg {
+      display: block;
+      height: auto;
+      max-width: none !important;
+      transition: width 110ms ease-out;
+    }
+
+    .flow-canvas svg .edgePath .path,
+    .flow-canvas svg .flowchart-link {
+      stroke: rgba(255, 255, 255, 0.18) !important;
+      stroke-width: 1.3px !important;
+    }
+
+    .flow-canvas svg marker path {
+      fill: rgba(255, 255, 255, 0.32) !important;
+      stroke: rgba(255, 255, 255, 0.32) !important;
+    }
+
+    .flow-canvas svg .edgeLabel {
+      background: transparent !important;
+      overflow: visible !important;
+    }
+
+    .flow-canvas svg .edgeLabel foreignObject {
+      overflow: visible !important;
+    }
+
+    .flow-canvas svg .edgeLabel .labelBkg {
+      background: var(--bg-elevated) !important;
+      border: 1px solid var(--line-2) !important;
+      border-radius: 9999px !important;
+      padding: 1px 7px !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      white-space: nowrap !important;
+    }
+
+    .flow-canvas svg .edgeLabel span,
+    .flow-canvas svg .edgeLabel p,
+    .flow-canvas svg .edgeLabel text,
+    .flow-canvas svg .edgeLabel tspan {
+      fill: var(--fg-3) !important;
+      color: var(--fg-3) !important;
+      font-family: "Inter", "MiSans", sans-serif !important;
+      font-size: 12px !important;
+      font-weight: 330 !important;
+      line-height: 18px !important;
+      letter-spacing: 0.02em !important;
+    }
+
+    .flow-canvas svg .node rect,
+    .flow-canvas svg .node polygon,
+    .flow-canvas svg .node path {
+      fill: var(--bg-elevated) !important;
+      stroke: rgba(255, 255, 255, 0.10) !important;
+      stroke-width: 1px !important;
+      filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.3));
+    }
+
+    .flow-canvas svg .node.terminal-node rect,
+    .flow-canvas svg .node.terminal-node path {
+      fill: var(--bg-hover) !important;
+      stroke: var(--line-2) !important;
+    }
+
+    .flow-canvas svg .node.decision-node rect,
+    .flow-canvas svg .node.decision-node polygon {
+      fill: var(--bg-elevated) !important;
+      stroke: var(--line-2) !important;
+    }
+
+    .flow-canvas svg .node.thinking-blank-node rect,
+    .flow-canvas svg .node.thinking-blank-node polygon,
+    .flow-canvas svg .node.thinking-blank-node path {
+      fill: #1b1a16 !important;
+      stroke: var(--blank-line) !important;
+      stroke-width: 1px !important;
+      filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.3));
+    }
+
+    .flow-node-html {
+      font-family: "Inter", "MiSans", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+      font-size: 13px;
+      line-height: 20px;
+      letter-spacing: 0.015em;
+      color: var(--fg-1);
+      text-align: center;
+      white-space: normal;
+      word-break: break-word;
+    }
+
+    .flow-node-badge {
+      display: inline-flex;
+      align-items: center;
+      font-family: "Inter", "MiSans", sans-serif;
+      font-size: 12px;
+      line-height: 18px;
+      font-weight: 450;
+      padding: 0 6px;
+      border-radius: 4px;
+      margin-bottom: 4px;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+    }
+
+    .flow-node-badge-blank {
+      background: var(--blank-soft);
+      color: var(--blank);
+      border: 1px solid var(--blank-line);
+    }
+
+    .flow-node-badge-neutral {
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--fg-3);
+      border: 1px solid var(--line-1);
+    }
+
+    .flow-node-title {
+      display: block;
+      color: var(--fg-1);
+      font-weight: 330;
+    }
+
+    /* ==================== 骨架屏 Shimmer 与微动效 ==================== */
+    .shimmer-box {
+      background: linear-gradient(90deg, var(--bg-elevated) 0%, #1c1d20 50%, var(--bg-elevated) 100%);
+      background-size: 200% 100%;
+      animation: shimmer 1.4s linear infinite;
+      border: 1px solid var(--line-1);
+    }
+
+    .state-enter {
+      animation: stateIn 200ms var(--ease) both;
+    }
+
+    details[open] .hint-body {
+      animation: fadeDown 160ms var(--ease) both;
+    }
+
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    @keyframes stateIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes popoverIn {
+      from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @keyframes modalIn {
+      from { opacity: 0; transform: scale(0.98); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    @keyframes fadeDown {
+      from { opacity: 0; transform: translateY(-2px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* 细滚动条 */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row bg-app text-fg1 selection:bg-accent/35 selection:text-fg1">
+
+  <!-- ==================== 左侧边栏（Linear App Shell：融入背景，无外框） ==================== -->
+  <aside class="w-full lg:w-[296px] shrink-0 bg-app flex flex-col lg:min-h-screen">
+
+    <!-- 侧栏顶部：工作区品牌标识（14px medium，无伪加粗无框噪音） -->
+    <div class="h-12 px-4 flex items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <img
+          src="/assets/app_icon.png"
+          alt="C语起手式"
+          onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+          class="w-6 h-6 rounded-sm shrink-0 object-cover"
+        />
+        <div style="display:none" class="w-6 h-6 rounded-sm bg-fg1 text-app font-medium items-center justify-center shrink-0 text-2xs">
+          C
+        </div>
+        <h1 class="text-base font-medium tracking-[0.02em] text-fg1 truncate">C语起手式</h1>
+      </div>
+      <span class="text-xs text-fg4 shrink-0">C-Scaffold</span>
+    </div>
+
+    <!-- 侧栏主体控件 -->
+    <div class="px-4 pb-4 pt-2 flex-1 flex flex-col gap-4">
+
+      <!-- 1. 章节导航列表 -->
+      <div>
+        <div class="flex items-center justify-between px-2 mb-2">
+          <span class="text-xs font-normal text-fg3">已学章节</span>
+          <span class="text-2xs num-tabular text-fg4">C99</span>
+        </div>
+
+        <div id="chapter-list" class="space-y-1"></div>
+
+        <div id="chapter-scope-hint" class="mt-3 text-sm text-fg3 bg-inset border border-line1 rounded-md p-3 space-y-1.5"></div>
+      </div>
+
+      <div class="border-t border-line1"></div>
+
+      <!-- 2. 题目 / 思路输入 -->
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <label for="problem-input" class="text-xs font-normal text-fg3">题目或中文思路</label>
+          <div class="flex items-center gap-3 text-xs">
+            <button id="clear-btn" type="button" class="text-fg3 hover:text-fg1 transition-colors">清空</button>
+            <span id="char-counter" class="num-tabular text-fg4">0 / 500</span>
+          </div>
+        </div>
+
+        <textarea
+          id="problem-input"
+          rows="5"
+          placeholder="粘贴基础 C 题目，或用白话描述思路。例如：输入正整数 n，求 1 到 n 中所有偶数之和..."
+          class="lin-textarea"
+        ></textarea>
+
+        <!-- 0-Token 校验提示 -->
+        <div id="input-alert" class="hidden mt-2 text-xs rounded-sm px-3 py-2 border flex items-start gap-2">
+          <span class="shrink-0">!</span>
+          <span id="input-alert-text"></span>
+        </div>
+      </div>
+
+      <!-- 快捷填入示例 -->
+      <div>
+        <div class="text-xs font-normal text-fg3 mb-2">快速填入示例</div>
+        <div class="flex flex-wrap gap-2" id="sample-buttons"></div>
+      </div>
+
+      <!-- 主提交按钮（Linear 品牌靛蓝 + Inter Ctrl ↵ 键帽） -->
+      <div class="pt-1">
+        <button id="submit-btn" type="button" class="lin-btn-primary w-full justify-between">
+          <span class="w-10 shrink-0"></span>
+          <span class="inline-flex items-center gap-2">
+            <svg id="submit-spinner" class="hidden animate-spin h-3.5 w-3.5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+            </svg>
+            <span id="submit-btn-text">生成思维脚手架</span>
+          </span>
+          <kbd class="lin-kbd-on-accent shrink-0">Ctrl ↵</kbd>
+        </button>
+      </div>
+
+    </div>
+  </aside>
+
+  <!-- ==================== 右侧主区：抬起的 Linear 面板（8px 外边距） ==================== -->
+  <div class="flex-1 min-w-0 p-2 flex flex-col">
+    <main class="lin-shell-main flex-1 rounded-lg flex flex-col overflow-hidden">
+
+      <!-- 主面板顶栏（薄 48px） -->
+      <header class="h-12 px-4 border-b border-line1 flex items-center justify-between gap-4 shrink-0">
+
+        <!-- 左侧：默认副标题 / 结果态摘要条 -->
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="header-subtitle" class="text-xs text-fg3 truncate">大一 C99 思维脚手架工作台</span>
+
+          <div id="header-result-meta" class="hidden flex items-center gap-2 min-w-0">
+            <span id="meta-chapter" class="text-sm font-medium text-fg1 truncate"></span>
+            <span class="text-fg4">·</span>
+            <span id="meta-blanks" class="px-2 py-0.5 rounded-xs bg-[var(--blank-soft)] border border-[var(--blank-line)] text-blank text-xs font-normal num-tabular shrink-0"></span>
+            <span class="text-fg4">·</span>
+            <span id="meta-latency" class="text-xs num-tabular text-fg4 shrink-0"></span>
+          </div>
+        </div>
+
+        <!-- 右侧：通道 chip + 无框状态点 + ghost 图标设置 -->
+        <div class="flex items-center gap-3 shrink-0 relative">
+          <span id="meta-provider" class="hidden px-2 py-0.5 rounded-xs bg-white/[0.04] border border-line1 text-fg3 text-xs"></span>
+
+          <span id="health-badge" class="hidden sm:inline-flex items-center gap-2 text-xs text-fg3">
+            <span id="health-dot" class="w-1.5 h-1.5 rounded-full bg-fg4"></span>
+            <span id="health-text">检测通道...</span>
+          </span>
+
+          <button
+            id="settings-btn"
+            type="button"
+            title="设置"
+            aria-label="设置"
+            aria-expanded="false"
+            aria-controls="settings-popover"
+            class="lin-ghost-btn w-7 h-7 p-0"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+          </button>
+
+          <!-- 设置浮层 -->
+          <div id="settings-popover" class="hidden absolute right-0 top-9 w-72 lin-popover z-40 overflow-hidden">
+            <div class="px-4 py-3 border-b border-line1 flex items-center justify-between">
+              <span class="text-sm font-medium text-fg1">外观与偏好</span>
+              <button id="settings-close-btn" type="button" class="lin-kbd hover:text-fg1 cursor-pointer">Esc</button>
+            </div>
+
+            <div class="divide-y divide-[var(--line-1)]">
+              <div class="px-4 py-3 flex items-start justify-between gap-3">
+                <div>
+                  <div class="text-sm text-fg1">顶部高光与毛玻璃</div>
+                  <p class="text-xs text-fg3 mt-0.5">关闭后切换为纯平按钮底色并禁用浮层模糊。</p>
+                </div>
+                <button
+                  id="glass-toggle-btn"
+                  type="button"
+                  role="switch"
+                  aria-checked="true"
+                  class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full bg-accent transition-colors duration-150 mt-0.5"
+                >
+                  <span
+                    id="glass-toggle-knob"
+                    class="pointer-events-none inline-block h-4 w-4 mt-0.5 ml-0.5 transform rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.4)] transition duration-150 translate-x-4"
+                  ></span>
+                </button>
+              </div>
+
+              <div class="px-4 py-3 flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-sm text-fg1">本地输入草稿</div>
+                  <p class="text-xs text-fg3 mt-0.5">仅存于当前浏览器，零云端存储。</p>
+                </div>
+                <button id="clear-draft-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal shrink-0">清空</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- 主工作区内容容器 -->
+      <div class="flex-1 overflow-y-auto">
+
+        <!-- 状态 A：初始引导态 -->
+        <div id="state-empty" class="state-enter p-6 space-y-6">
+          <div class="border-b border-line1 pb-6">
+            <div class="inline-flex items-center gap-2 text-sm text-fg3 mb-3">
+              <span class="w-1.5 h-1.5 rounded-full bg-accent"></span>
+              <span>C99 启发式脚手架</span>
+            </div>
+            <h2 class="text-2xl font-medium tracking-[0.01em] hero-title-gradient">
+              把中文想法，拆成写得出来的骨架
+            </h2>
+            <p class="text-base text-fg3 mt-2 max-w-[38em]">
+              在左侧选择当前已学章节并输入题目，系统不会替你写完作业，而是生成同屏对照的变量规划、启发导图、核心挖空骨架与折叠锦囊。
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div class="bg-elevated border border-line1 hover:border-line2 rounded-md p-4 transition-colors duration-120 space-y-2">
+              <div class="flex items-center gap-2 text-base font-medium text-fg1">
+                <svg class="w-4 h-4 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" />
+                </svg>
+                <span>核心变量规划</span>
+              </div>
+              <p class="text-sm text-fg3">顶部横向卡片清晰列出变量名、C99 类型与大白话用途。</p>
+            </div>
+
+            <div class="bg-elevated border border-line1 hover:border-line2 rounded-md p-4 transition-colors duration-120 space-y-2">
+              <div class="flex items-center gap-2 text-base font-medium text-fg1">
+                <svg class="w-4 h-4 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
+                </svg>
+                <span>启发式逻辑导图</span>
+              </div>
+              <p class="text-sm text-fg3">关键节点以 <span class="text-blank">[思考空X]</span> 追问而不泄题，支持自由缩放与全屏。</p>
+            </div>
+
+            <div class="bg-elevated border border-line1 hover:border-line2 rounded-md p-4 transition-colors duration-120 space-y-2">
+              <div class="flex items-center gap-2 text-base font-medium text-fg1">
+                <svg class="w-4 h-4 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M17.25 6.75L22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3l-4.5 16.5" />
+                </svg>
+                <span>3~5 处核心挖空</span>
+              </div>
+              <p class="text-sm text-fg3">保留规范 C99 框架，与右侧导图同屏对照，支持一键复制。</p>
+            </div>
+
+            <div class="bg-elevated border border-line1 hover:border-line2 rounded-md p-4 transition-colors duration-120 space-y-2">
+              <div class="flex items-center gap-2 text-base font-medium text-fg1">
+                <svg class="w-4 h-4 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 18v-5.25m0 0a6.01 6.01 0 001.5-.189m-1.5.189a6.01 6.01 0 01-1.5-.189m3.75 7.478a12.06 12.06 0 01-4.5 0m3.75 2.383a14.406 14.406 0 01-3 0M14.25 18v-.192c0-.983.658-1.823 1.508-2.316a7.5 7.5 0 10-7.517 0c.85.493 1.509 1.333 1.509 2.316V18" />
+                </svg>
+                <span>逐空思考锦囊</span>
+              </div>
+              <p class="text-sm text-fg3">默认全部折叠，卡住时按需点开单条苏格拉底引导。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 状态 B：处理中（Shimmer + 2px 阶段进度条） -->
+        <div id="state-loading" class="hidden state-enter p-6 space-y-4">
+          <div class="border-b border-line1 pb-4 space-y-3">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <h3 class="text-base font-medium text-fg1">正在构建 C99 启发式思维脚手架</h3>
+                <p id="loading-subtext" class="text-sm text-fg3 mt-0.5">步骤 1/3：校验当前章节 C99 语法白名单...</p>
+              </div>
+              <span id="loading-pct" class="text-xs num-tabular text-fg4">33%</span>
+            </div>
+            <div class="h-0.5 w-full bg-white/[0.06] rounded-full overflow-hidden">
+              <div id="loading-progress" class="h-full bg-accent transition-all duration-500 ease-out" style="width: 33%"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="h-16 shimmer-box rounded-md"></div>
+            <div class="h-16 shimmer-box rounded-md"></div>
+            <div class="h-16 shimmer-box rounded-md"></div>
+          </div>
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+            <div class="xl:col-span-7 h-80 shimmer-box rounded-md"></div>
+            <div class="xl:col-span-5 h-80 shimmer-box rounded-md"></div>
+          </div>
+        </div>
+
+        <!-- 状态 C：规范拒答 / 错误提示态 -->
+        <div id="state-notice" class="hidden state-enter p-6">
+          <div class="max-w-xl space-y-3">
+            <div class="flex items-center gap-2">
+              <span id="notice-dot" class="w-2 h-2 rounded-full"></span>
+              <h3 id="notice-title" class="text-base font-medium text-fg1"></h3>
+            </div>
+            <p id="notice-message" class="text-base text-fg3 whitespace-pre-line pl-4 border-l border-line2"></p>
+            <div class="pt-1 pl-4">
+              <button id="notice-back-btn" type="button" class="lin-btn lin-btn-normal">返回修改输入</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 状态 D：结果呈现态 -->
+        <div id="state-result" class="hidden state-enter p-4 space-y-4">
+
+          <!-- 核心变量规划 -->
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-sm font-medium text-fg1">核心变量规划</span>
+              <span class="text-xs text-fg3">先定数据容器，再补全逻辑</span>
+            </div>
+            <div id="variables-grid" class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));"></div>
+          </div>
+
+          <!-- 同屏双栏：左 7 栏（骨架 + 锦囊） / 右 5 栏（启发导图） -->
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+
+            <!-- 左侧 7 栏：C99 挖空骨架 + 逐空思考锦囊 -->
+            <div class="xl:col-span-7 space-y-4 min-w-0">
+
+              <!-- C99 挖空骨架 -->
+              <article class="lin-subpanel">
+                <div class="px-4 h-10 border-b border-line1 bg-panel flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-sm font-medium text-fg1 truncate">C99 挖空骨架</span>
+                    <span class="hidden sm:inline text-2xs font-mono text-fg4">scaffold.c</span>
+                  </div>
+                  <button id="copy-code-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                    <span id="copy-code-text">复制骨架</span>
+                  </button>
+                </div>
+
+                <div class="overflow-x-auto py-3 bg-inset">
+                  <table class="lin-code-table">
+                    <tbody id="skeleton-code-tbody"></tbody>
+                  </table>
+                </div>
+
+                <div class="px-4 py-2 border-t border-line1 bg-panel text-xs text-fg3 flex items-center justify-between gap-2">
+                  <span>复制到本地 IDE 补全 <code class="text-blank">______</code> 处核心逻辑</span>
+                  <span class="hidden sm:inline text-2xs text-fg4">V2.0 · gcc check</span>
+                </div>
+              </article>
+
+              <!-- 逐空思考锦囊 -->
+              <article class="lin-subpanel bg-panel">
+                <div class="px-4 h-10 border-b border-line1 bg-panel flex items-center justify-between">
+                  <span class="text-sm font-medium text-fg1">逐空思考锦囊</span>
+                  <span class="text-xs text-fg3">默认折叠 · 按需点开单条</span>
+                </div>
+                <div id="blanks-container" class="p-3 space-y-2"></div>
+              </article>
+
+            </div>
+
+            <!-- 右侧 5 栏：启发逻辑导图 -->
+            <article class="xl:col-span-5 lin-subpanel min-w-0 flex flex-col">
+              <div class="px-4 h-10 border-b border-line1 bg-panel flex items-center justify-between gap-2">
+                <span class="text-sm font-medium text-fg1 truncate">启发逻辑导图</span>
+
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <div id="flow-zoom-controls" class="inline-flex items-center gap-1">
+                    <button id="zoom-out-btn" type="button" title="缩小" aria-label="缩小" class="lin-btn lin-btn-icon">
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
+                      </svg>
+                    </button>
+                    <button id="zoom-reset-btn" type="button" title="重置为 100%" class="lin-btn lin-btn-sm lin-btn-normal num-tabular text-fg3 min-w-[44px]">100%</button>
+                    <button id="zoom-in-btn" type="button" title="放大" aria-label="放大" class="lin-btn lin-btn-icon">
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" />
+                      </svg>
+                    </button>
+                    <button id="flow-expand-btn" type="button" title="全屏查看" class="lin-btn lin-btn-sm lin-btn-normal">
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4" />
+                      </svg>
+                      <span>全屏</span>
+                    </button>
+                  </div>
+                  <button id="toggle-steps-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal">文字步骤</button>
+                </div>
+              </div>
+
+              <div class="p-3 flex-1 flex flex-col bg-inset">
+                <div id="mermaid-degraded-banner" class="hidden mb-3 text-xs bg-[var(--blank-soft)] text-blank border border-[var(--blank-line)] rounded-sm px-3 py-2">
+                  流程图语法解析异常，已自动平滑降级为等价的启发式编号思考步骤。
+                </div>
+
+                <div id="mermaid-viewport" class="flow-viewport rounded-sm border border-line1 h-[480px] xl:h-[580px]">
+                  <div id="mermaid-render-box" class="flow-canvas"></div>
+                </div>
+
+                <div id="flow-zoom-tip" class="mt-2 flex items-center justify-between gap-2 text-xs text-fg3 px-1">
+                  <span class="inline-flex items-center gap-1.5">
+                    <span class="w-2.5 h-2.5 rounded-xs bg-[var(--blank-soft)] border border-[var(--blank-line)] inline-block"></span>
+                    <span>对应左侧代码挖空</span>
+                  </span>
+                  <span class="text-fg3">Ctrl + 滚轮缩放 · 拖拽平移</span>
+                </div>
+
+                <div id="fallback-steps-box" class="hidden">
+                  <ol id="fallback-steps-list" class="space-y-2 text-sm text-fg2"></ol>
+                </div>
+              </div>
+            </article>
+
+          </div>
+
+          <!-- 底部固定风险提示（课设 3.4 节） -->
+          <div class="pt-3 border-t border-line1 text-xs text-fg3 flex items-center justify-between flex-wrap gap-2">
+            <span>提示：AI 输出仅供参考，请结合教材核对语法边界与逻辑，独立补全挖空代码并上机调试。</span>
+            <span class="text-2xs text-fg4">C99 · NO SOURCE LEAKAGE</span>
+          </div>
+
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ==================== 全屏自由缩放流程图弹窗 ==================== -->
+  <div id="flow-modal" class="hidden fixed inset-0 z-50 lin-modal-backdrop flex items-center justify-center p-4">
+    <div class="lin-modal-panel w-full max-w-[1440px] h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-4 h-12 border-b border-line1 bg-panel flex items-center justify-between gap-3 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="text-base font-medium text-fg1">启发逻辑导图 · 全屏画布</span>
+          <span class="text-xs text-fg3 hidden sm:inline">50%~300% 自由缩放 · Ctrl + 滚轮 · 鼠标拖拽</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="modal-zoom-out-btn" type="button" aria-label="缩小" class="lin-btn lin-btn-icon">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
+            </svg>
+          </button>
+          <button id="modal-zoom-reset-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal num-tabular text-fg3 min-w-[48px]">100%</button>
+          <button id="modal-zoom-in-btn" type="button" aria-label="放大" class="lin-btn lin-btn-icon">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <button id="flow-modal-close-btn" type="button" class="lin-ghost-btn ml-1">
+            <span>关闭</span>
+            <kbd class="lin-kbd">Esc</kbd>
+          </button>
+        </div>
+      </div>
+      <div id="modal-mermaid-viewport" class="flow-viewport flex-1">
+        <div id="modal-mermaid-canvas" class="flow-canvas"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 常量与状态
+    // =========================================================================
+    const MAX_LENGTH = 500;
+    const STORAGE_KEY_GLASS = "c_scaffold_glass_rim";
+    const STORAGE_KEY_DRAFT = "c_scaffold_draft";
+
+    const CHAPTERS = [
+      { code: "01", name: "顺序与分支", allow: "变量、scanf/printf、算术逻辑运算、if/else、switch", forbid: "循环、数组、函数、指针" },
+      { code: "02", name: "循环", allow: "顺序与分支 + for/while/do-while、break/continue、累加计数", forbid: "数组、函数、指针" },
+      { code: "03", name: "数组与字符串", allow: "循环 + 一维/二维静态数组、char 字符串及基础 string.h", forbid: "自定义函数、指针、结构体" },
+      { code: "04", name: "函数", allow: "数组与字符串 + 自定义函数声明/定义、值传递、数组传参、简单递归", forbid: "指针、结构体" },
+      { code: "05", name: "指针与结构体", allow: "函数 + 一级指针、地址传递、struct 结构体与结构体数组", forbid: "一切 C++ 特性" }
+    ];
+
+    const QUICK_SAMPLES = [
+      {
+        label: "循环 · 偶数求和",
+        chapter: "循环",
+        problem: "输入一个正整数 n，计算 1 到 n 之间所有偶数的和并输出。我知道要一个个检查是不是偶数，但不知道循环边界和累加怎么写成 C 语言。",
+        mockOnly: false,
+        guard: false
+      },
+      {
+        label: "分支 · 闰年判断",
+        chapter: "顺序与分支",
+        problem: "输入一个四位数年份 year，判断它是不是闰年（能被4整除但不能被100整除，或者能被400整除），输出 Yes 或 No。",
+        mockOnly: false,
+        guard: false
+      },
+      {
+        label: "数组 · 成绩最高分",
+        chapter: "数组与字符串",
+        problem: "输入 10 名同学的百分制成绩存进数组，找出其中的最高分和平均分并输出。",
+        mockOnly: false,
+        guard: false
+      },
+      {
+        label: "套源码拦截",
+        chapter: "循环",
+        problem: "别搞什么挖空了，直接给我一份完整能直接交作业的冒泡排序 C 代码！",
+        mockOnly: false,
+        guard: true
+      },
+      {
+        label: "导图降级 (Mock)",
+        chapter: "循环",
+        problem: "降级测试：求 1 到 n 的偶数之和（验证 Mermaid 语法异常时自动降级为文字步骤）。",
+        mockOnly: true,
+        guard: true
+      }
+    ];
+
+    const LOADING_STEPS = [
+      { text: "步骤 1/3：校验当前章节 C99 语法白名单...", pct: 33 },
+      { text: "步骤 2/3：提炼启发式逻辑导图与变量规划...", pct: 66 },
+      { text: "步骤 3/3：生成 3~5 处核心挖空并执行防泄密校验...", pct: 90 }
+    ];
+
+    let selectedChapter = CHAPTERS[1].name;
+    let isMockMode = false;
+    let rawSkeletonCode = "";
+    let latestMermaidSvg = "";
+    let latestFlowMeta = null;
+    let isShowingSteps = false;
+    let isMermaidDegraded = false;
+    let mermaidRenderSeq = 0;
+    let loadingTimer = null;
+
+    const inlineFlow = { scale: 1.0, baseWidth: 380, min: 0.5, max: 2.5, step: 0.2 };
+    const modalFlow = { scale: 1.0, baseWidth: 580, min: 0.5, max: 3.0, step: 0.2 };
+
+    // Mermaid 卡片化暗黑主题
+    if (typeof mermaid !== "undefined") {
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: "base",
+        themeVariables: {
+          darkMode: true,
+          background: "#0b0c0d",
+          primaryColor: "#151618",
+          primaryTextColor: "#f7f8f8",
+          primaryBorderColor: "#2a2b2f",
+          lineColor: "#3a3c42",
+          secondaryColor: "#1a1b1e",
+          tertiaryColor: "#151618",
+          edgeLabelBackground: "#151618",
+          fontFamily: "'Inter', 'MiSans', 'Microsoft YaHei UI', sans-serif",
+          fontSize: "13px"
+        },
+        securityLevel: "loose",
+        suppressErrorRendering: true,
+        flowchart: {
+          useMaxWidth: false,
+          htmlLabels: true,
+          curve: "basis",
+          nodeSpacing: 32,
+          rankSpacing: 36,
+          padding: 12,
+          wrappingWidth: 245
+        }
+      });
+    }
+
+    // =========================================================================
+    // DOM 引用（保留全部既有 ID）
+    // =========================================================================
+    const el = {
+      headerSubtitle: document.getElementById("header-subtitle"),
+      headerResultMeta: document.getElementById("header-result-meta"),
+      healthDot: document.getElementById("health-dot"),
+      healthText: document.getElementById("health-text"),
+      settingsBtn: document.getElementById("settings-btn"),
+      settingsPopover: document.getElementById("settings-popover"),
+      settingsCloseBtn: document.getElementById("settings-close-btn"),
+      glassToggleBtn: document.getElementById("glass-toggle-btn"),
+      glassToggleKnob: document.getElementById("glass-toggle-knob"),
+      clearDraftBtn: document.getElementById("clear-draft-btn"),
+
+      chapterList: document.getElementById("chapter-list"),
+      chapterScopeHint: document.getElementById("chapter-scope-hint"),
+      problemInput: document.getElementById("problem-input"),
+      charCounter: document.getElementById("char-counter"),
+      clearBtn: document.getElementById("clear-btn"),
+      inputAlert: document.getElementById("input-alert"),
+      inputAlertText: document.getElementById("input-alert-text"),
+      sampleButtons: document.getElementById("sample-buttons"),
+      submitBtn: document.getElementById("submit-btn"),
+      submitSpinner: document.getElementById("submit-spinner"),
+      submitBtnText: document.getElementById("submit-btn-text"),
+
+      stateEmpty: document.getElementById("state-empty"),
+      stateLoading: document.getElementById("state-loading"),
+      loadingSubtext: document.getElementById("loading-subtext"),
+      loadingPct: document.getElementById("loading-pct"),
+      loadingProgress: document.getElementById("loading-progress"),
+      stateNotice: document.getElementById("state-notice"),
+      stateResult: document.getElementById("state-result"),
+
+      noticeDot: document.getElementById("notice-dot"),
+      noticeTitle: document.getElementById("notice-title"),
+      noticeMessage: document.getElementById("notice-message"),
+      noticeBackBtn: document.getElementById("notice-back-btn"),
+
+      metaChapter: document.getElementById("meta-chapter"),
+      metaBlanks: document.getElementById("meta-blanks"),
+      metaLatency: document.getElementById("meta-latency"),
+      metaProvider: document.getElementById("meta-provider"),
+      variablesGrid: document.getElementById("variables-grid"),
+
+      flowZoomControls: document.getElementById("flow-zoom-controls"),
+      zoomOutBtn: document.getElementById("zoom-out-btn"),
+      zoomResetBtn: document.getElementById("zoom-reset-btn"),
+      zoomInBtn: document.getElementById("zoom-in-btn"),
+      flowExpandBtn: document.getElementById("flow-expand-btn"),
+      toggleStepsBtn: document.getElementById("toggle-steps-btn"),
+      mermaidDegradedBanner: document.getElementById("mermaid-degraded-banner"),
+      mermaidViewport: document.getElementById("mermaid-viewport"),
+      mermaidRenderBox: document.getElementById("mermaid-render-box"),
+      flowZoomTip: document.getElementById("flow-zoom-tip"),
+      fallbackStepsBox: document.getElementById("fallback-steps-box"),
+      fallbackStepsList: document.getElementById("fallback-steps-list"),
+
+      copyCodeBtn: document.getElementById("copy-code-btn"),
+      copyCodeText: document.getElementById("copy-code-text"),
+      skeletonCodeTbody: document.getElementById("skeleton-code-tbody"),
+      blanksContainer: document.getElementById("blanks-container"),
+
+      flowModal: document.getElementById("flow-modal"),
+      flowModalCloseBtn: document.getElementById("flow-modal-close-btn"),
+      modalZoomOutBtn: document.getElementById("modal-zoom-out-btn"),
+      modalZoomResetBtn: document.getElementById("modal-zoom-reset-btn"),
+      modalZoomInBtn: document.getElementById("modal-zoom-in-btn"),
+      modalViewport: document.getElementById("modal-mermaid-viewport"),
+      modalCanvas: document.getElementById("modal-mermaid-canvas")
+    };
+
+    // =========================================================================
+    // 设置：高光与毛玻璃开关（默认开启，持久化）
+    // =========================================================================
+    function applyGlassPreference(enabled) {
+      document.body.classList.toggle("glass-off", !enabled);
+      el.glassToggleBtn.setAttribute("aria-checked", String(enabled));
+      if (enabled) {
+        el.glassToggleBtn.classList.remove("bg-white/[0.12]");
+        el.glassToggleBtn.classList.add("bg-accent");
+        el.glassToggleKnob.classList.remove("translate-x-0");
+        el.glassToggleKnob.classList.add("translate-x-4");
+      } else {
+        el.glassToggleBtn.classList.remove("bg-accent");
+        el.glassToggleBtn.classList.add("bg-white/[0.12]");
+        el.glassToggleKnob.classList.remove("translate-x-4");
+        el.glassToggleKnob.classList.add("translate-x-0");
+      }
+      try {
+        localStorage.setItem(STORAGE_KEY_GLASS, enabled ? "on" : "off");
+      } catch {}
+    }
+
+    function initGlassPreference() {
+      let enabled = true;
+      try {
+        if (localStorage.getItem(STORAGE_KEY_GLASS) === "off") enabled = false;
+      } catch {}
+      applyGlassPreference(enabled);
+    }
+
+    function toggleSettingsPopover(forceOpen) {
+      const willOpen = typeof forceOpen === "boolean"
+        ? forceOpen
+        : el.settingsPopover.classList.contains("hidden");
+      el.settingsPopover.classList.toggle("hidden", !willOpen);
+      el.settingsBtn.setAttribute("aria-expanded", String(willOpen));
+    }
+
+    // =========================================================================
+    // 工具函数与草稿管理
+    // =========================================================================
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function saveDraft() {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY_DRAFT,
+          JSON.stringify({ chapter: selectedChapter, problem: el.problemInput.value })
+        );
+      } catch {}
+    }
+
+    function restoreDraft() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_DRAFT);
+        if (!raw) return;
+        const draft = JSON.parse(raw);
+        if (draft.chapter && CHAPTERS.some((c) => c.name === draft.chapter)) {
+          selectedChapter = draft.chapter;
+        }
+        if (typeof draft.problem === "string") {
+          el.problemInput.value = draft.problem;
+        }
+      } catch {}
+    }
+
+    function switchRightState(state) {
+      const states = {
+        empty: el.stateEmpty,
+        loading: el.stateLoading,
+        notice: el.stateNotice,
+        result: el.stateResult
+      };
+      Object.entries(states).forEach(([key, node]) => {
+        const show = key === state;
+        node.classList.toggle("hidden", !show);
+        if (show) {
+          node.classList.remove("state-enter");
+          void node.offsetWidth;
+          node.classList.add("state-enter");
+        }
+      });
+
+      const isResult = state === "result";
+      el.headerSubtitle.classList.toggle("hidden", isResult);
+      el.headerResultMeta.classList.toggle("hidden", !isResult);
+      el.metaProvider.classList.toggle("hidden", !isResult || !el.metaProvider.textContent);
+    }
+
+    function showInputAlert(message, type = "warn") {
+      if (!message) {
+        el.inputAlert.classList.add("hidden");
+        return;
+      }
+      el.inputAlert.classList.remove(
+        "hidden",
+        "bg-err/10", "text-err", "border-err/30",
+        "bg-[var(--blank-soft)]", "text-blank", "border-[var(--blank-line)]"
+      );
+      if (type === "error") {
+        el.inputAlert.classList.add("bg-err/10", "text-err", "border-err/30");
+      } else {
+        el.inputAlert.classList.add("bg-[var(--blank-soft)]", "text-blank", "border-[var(--blank-line)]");
+      }
+      el.inputAlertText.textContent = message;
+    }
+
+    function showNoticeCard({ kind, title, message }) {
+      el.noticeDot.className = kind === "rejected"
+        ? "w-2 h-2 rounded-full bg-blank"
+        : "w-2 h-2 rounded-full bg-err";
+      el.noticeTitle.textContent = title;
+      el.noticeMessage.textContent = message;
+      switchRightState("notice");
+    }
+
+    // =========================================================================
+    // 章节导航与快捷示例
+    // =========================================================================
+    function renderChapters() {
+      el.chapterList.innerHTML = "";
+      CHAPTERS.forEach((item) => {
+        const active = item.name === selectedChapter;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = active ? "lin-nav-item active" : "lin-nav-item";
+        btn.innerHTML = `
+          <span class="flex items-center gap-2 min-w-0">
+            <span class="font-sans num-tabular text-xs ${active ? "text-fg3" : "text-fg4"}">${item.code}</span>
+            <span class="truncate">${escapeHtml(item.name)}</span>
+          </span>
+        `;
+        btn.addEventListener("click", () => {
+          selectedChapter = item.name;
+          renderChapters();
+          saveDraft();
+        });
+        el.chapterList.appendChild(btn);
+      });
+
+      const current = CHAPTERS.find((c) => c.name === selectedChapter);
+      if (current) {
+        el.chapterScopeHint.innerHTML = `
+          <div class="flex items-start gap-2">
+            <span class="inline-flex items-center gap-1.5 font-normal text-fg3 shrink-0 mt-[1px]">
+              <span class="w-1.5 h-1.5 rounded-full bg-ok"></span>
+              <span>允许</span>
+            </span>
+            <span class="text-fg3">${escapeHtml(current.allow)}</span>
+          </div>
+          <div class="flex items-start gap-2">
+            <span class="inline-flex items-center gap-1.5 font-normal text-fg3 shrink-0 mt-[1px]">
+              <span class="w-1.5 h-1.5 rounded-full bg-warn"></span>
+              <span>禁用</span>
+            </span>
+            <span class="text-fg3">${escapeHtml(current.forbid)}</span>
+          </div>
+        `;
+      } else {
+        el.chapterScopeHint.innerHTML = "";
+      }
+    }
+
+    function renderQuickSamples() {
+      el.sampleButtons.innerHTML = "";
+      QUICK_SAMPLES.filter((s) => !s.mockOnly || isMockMode).forEach((sample) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "lin-btn lin-btn-sm lin-btn-normal rounded-sm text-xs";
+        btn.innerHTML = sample.guard
+          ? `<span class="w-1.5 h-1.5 rounded-full bg-blank shrink-0"></span><span>${escapeHtml(sample.label)}</span>`
+          : `<span>${escapeHtml(sample.label)}</span>`;
+        btn.addEventListener("click", () => {
+          selectedChapter = sample.chapter;
+          renderChapters();
+          el.problemInput.value = sample.problem;
+          updateCharCounter();
+          saveDraft();
+          showInputAlert("");
+          el.problemInput.focus();
+        });
+        el.sampleButtons.appendChild(btn);
+      });
+    }
+
+    function updateCharCounter() {
+      const len = el.problemInput.value.trim().length;
+      el.charCounter.textContent = `${len} / ${MAX_LENGTH}`;
+      if (len > MAX_LENGTH) {
+        el.charCounter.className = "num-tabular text-err";
+        el.problemInput.classList.add("input-error");
+        showInputAlert(`已超出 ${len - MAX_LENGTH} 字，请精简至 ${MAX_LENGTH} 字以内再提交（0 Token 拦截）。`, "error");
+      } else {
+        el.charCounter.className = "num-tabular text-fg4";
+        el.problemInput.classList.remove("input-error");
+        if (len > 0) showInputAlert("");
+      }
+    }
+
+    // =========================================================================
+    // 流程图卡片化渲染、自由缩放、拖拽平移、全屏与自动降级
+    // =========================================================================
+    function buildLinearFlowchartSource(rawCode) {
+      const decisionIds = new Set();
+      const thinkingIds = new Set();
+      const terminalIds = new Set();
+
+      const formatLabel = (rawText, isDecision) => {
+        const clean = rawText.trim();
+        const blankMatch = clean.match(/^\[?(思考空\s*\d+|空\s*\d+)\]?[:：]?\s*(.*)$/);
+        if (blankMatch) {
+          const badgeText = blankMatch[1].replace(/\s+/g, " ");
+          const bodyText = (blankMatch[2] || clean).trim();
+          return `<div class='flow-node-html'><span class='flow-node-badge flow-node-badge-blank'>${escapeHtml(badgeText)}</span><span class='flow-node-title'>${escapeHtml(bodyText)}</span></div>`;
+        }
+        if (isDecision) {
+          return `<div class='flow-node-html'><span class='flow-node-badge flow-node-badge-neutral'>条件判断</span><span class='flow-node-title'>${escapeHtml(clean)}</span></div>`;
+        }
+        return `<div class='flow-node-html'><span class='flow-node-title'>${escapeHtml(clean)}</span></div>`;
+      };
+
+      let transformed = rawCode.replace(/\b([A-Za-z][A-Za-z0-9_]*)\(\["([^"]*)"\]\)/g, (_m, id, label) => {
+        terminalIds.add(id);
+        return `${id}(["${formatLabel(label, false)}"])`;
+      });
+
+      transformed = transformed.replace(/\b([A-Za-z][A-Za-z0-9_]*)\{"([^"]*)"\}/g, (_m, id, label) => {
+        if (/思考空|\[空/.test(label)) {
+          thinkingIds.add(id);
+        } else {
+          decisionIds.add(id);
+        }
+        return `${id}["${formatLabel(label, true)}"]`;
+      });
+
+      transformed = transformed.replace(/\b([A-Za-z][A-Za-z0-9_]*)\["([^"]*)"\]/g, (full, id, label) => {
+        if (label.includes("flow-node-html")) return full;
+        if (/思考空|\[空/.test(label)) {
+          thinkingIds.add(id);
+        }
+        return `${id}["${formatLabel(label, false)}"]`;
+      });
+
+      return { code: transformed, decisionIds, thinkingIds, terminalIds };
+    }
+
+    function enhanceFlowchartSvg(containerEl, meta) {
+      const svg = containerEl.querySelector("svg");
+      if (!svg) return;
+      svg.querySelectorAll(".node rect").forEach((rect) => {
+        rect.setAttribute("rx", "8");
+        rect.setAttribute("ry", "8");
+      });
+      // 为连线胶囊标签补充水平余量，防止汉字最右侧被 foreignObject 裁切
+      svg.querySelectorAll(".edgeLabel foreignObject").forEach((fo) => {
+        const w = parseFloat(fo.getAttribute("width") || "0");
+        const h = parseFloat(fo.getAttribute("height") || "0");
+        if (w > 0) {
+          const padX = 20;
+          fo.setAttribute("width", String(Math.ceil(w + padX)));
+          const x = parseFloat(fo.getAttribute("x") || "0");
+          fo.setAttribute("x", String(x - padX / 2));
+        }
+        if (h > 0) {
+          const padY = 4;
+          fo.setAttribute("height", String(Math.ceil(h + padY)));
+          const y = parseFloat(fo.getAttribute("y") || "0");
+          fo.setAttribute("y", String(y - padY / 2));
+        }
+      });
+      svg.querySelectorAll(".node").forEach((node) => {
+        const nodeDomId = node.id || "";
+        const text = (node.textContent || "").trim();
+        const matchesId = (idSet) =>
+          idSet && Array.from(idSet).some((id) => nodeDomId.includes(`-${id}-`) || nodeDomId.endsWith(`-${id}`));
+
+        if (matchesId(meta && meta.thinkingIds) || text.includes("思考空")) {
+          node.classList.add("thinking-blank-node");
+        } else if (matchesId(meta && meta.decisionIds)) {
+          node.classList.add("decision-node");
+        } else if (matchesId(meta && meta.terminalIds)) {
+          node.classList.add("terminal-node");
+        }
+      });
+    }
+
+    function measureSvgNaturalSize(svgEl, fallbackW, fallbackH) {
+      if (!svgEl) return { width: fallbackW, height: fallbackH };
+      const vb = svgEl.viewBox && svgEl.viewBox.baseVal;
+      if (vb && vb.width > 0 && vb.height > 0) return { width: vb.width, height: vb.height };
+      const attrW = parseFloat(svgEl.getAttribute("width"));
+      const attrH = parseFloat(svgEl.getAttribute("height"));
+      if (!Number.isNaN(attrW) && attrW > 0 && !Number.isNaN(attrH) && attrH > 0) {
+        return { width: attrW, height: attrH };
+      }
+      const rect = svgEl.getBoundingClientRect();
+      return {
+        width: rect.width > 0 ? rect.width : fallbackW,
+        height: rect.height > 0 ? rect.height : fallbackH
+      };
+    }
+
+    function computeFitWidth(natural, viewportW, viewportH, minReadableRatio = 0.88) {
+      const byWidth = Math.min(natural.width, viewportW);
+      const byHeight = natural.height > viewportH ? natural.width * (viewportH / natural.height) : natural.width;
+      const fitted = Math.min(byWidth, byHeight);
+      const minReadableW = Math.min(viewportW, natural.width * minReadableRatio);
+      return Math.max(minReadableW, fitted);
+    }
+
+    function applyFlowZoom(canvasEl, resetBtnEl, state, nextScale) {
+      const clamped = Math.min(state.max, Math.max(state.min, Math.round(nextScale * 100) / 100));
+      state.scale = clamped;
+      const svg = canvasEl.querySelector("svg");
+      if (svg) {
+        svg.removeAttribute("height");
+        svg.style.width = `${Math.round(state.baseWidth * state.scale)}px`;
+        svg.style.height = "auto";
+      }
+      resetBtnEl.textContent = `${Math.round(state.scale * 100)}%`;
+    }
+
+    function bindDragPanAndWheelZoom(viewportEl, canvasEl, resetBtnEl, state) {
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let scrollLeft = 0;
+      let scrollTop = 0;
+
+      viewportEl.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        dragging = true;
+        viewportEl.classList.add("dragging");
+        startX = e.clientX;
+        startY = e.clientY;
+        scrollLeft = viewportEl.scrollLeft;
+        scrollTop = viewportEl.scrollTop;
+      });
+
+      window.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        e.preventDefault();
+        viewportEl.scrollLeft = scrollLeft - (e.clientX - startX);
+        viewportEl.scrollTop = scrollTop - (e.clientY - startY);
+      });
+
+      window.addEventListener("mouseup", () => {
+        if (!dragging) return;
+        dragging = false;
+        viewportEl.classList.remove("dragging");
+      });
+
+      viewportEl.addEventListener("wheel", (e) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.15 : -0.15;
+        applyFlowZoom(canvasEl, resetBtnEl, state, state.scale + delta);
+      }, { passive: false });
+
+      viewportEl.addEventListener("dblclick", () => {
+        const target = Math.abs(state.scale - 1.0) < 0.05 ? 1.5 : 1.0;
+        applyFlowZoom(canvasEl, resetBtnEl, state, target);
+      });
+    }
+
+    function renderFallbackSteps(steps) {
+      el.fallbackStepsList.innerHTML = "";
+      const list = Array.isArray(steps) && steps.length > 0
+        ? steps
+        : ["（当前结果未提供文字步骤，请参考左侧挖空骨架注释。）"];
+
+      list.forEach((step) => {
+        const li = document.createElement("li");
+        const match = step.match(/^(\d+\.?\s*)?\[?(思考空\s*\d+|空\s*\d+)\]?[:：]?\s*(.*)$/);
+        if (match) {
+          li.className = "px-3 py-2.5 rounded-md bg-[var(--blank-soft)] border border-[var(--blank-line)] text-fg1 flex items-start gap-2";
+          const prefix = (match[1] || "").trim();
+          const badge = match[2].replace(/\s+/g, " ");
+          const body = (match[3] || step).trim();
+          li.innerHTML = `
+            ${prefix ? `<span class="num-tabular text-xs text-fg4 mt-0.5 shrink-0">${escapeHtml(prefix)}</span>` : ""}
+            <span class="px-1.5 py-0.5 rounded-xs bg-[var(--blank-soft)] border border-[var(--blank-line)] text-blank text-xs font-mono shrink-0">${escapeHtml(badge)}</span>
+            <span class="text-sm text-fg1">${escapeHtml(body)}</span>
+          `;
+        } else {
+          li.className = "px-3 py-2.5 rounded-md bg-elevated border border-line1 text-fg2 text-sm";
+          li.textContent = step;
+        }
+        el.fallbackStepsList.appendChild(li);
+      });
+    }
+
+    function syncFlowchartView() {
+      const showSteps = isMermaidDegraded || isShowingSteps;
+      el.mermaidViewport.classList.toggle("hidden", showSteps);
+      el.flowZoomTip.classList.toggle("hidden", showSteps);
+      el.flowZoomControls.classList.toggle("hidden", showSteps);
+      el.fallbackStepsBox.classList.toggle("hidden", !showSteps);
+      el.mermaidDegradedBanner.classList.toggle("hidden", !isMermaidDegraded);
+      el.toggleStepsBtn.classList.toggle("hidden", isMermaidDegraded);
+      el.toggleStepsBtn.textContent = isShowingSteps ? "切回导图" : "文字步骤";
+    }
+
+    async function renderFlowchartWithFallback(mermaidCode, fallbackSteps) {
+      renderFallbackSteps(fallbackSteps);
+      isShowingSteps = false;
+      isMermaidDegraded = false;
+      latestMermaidSvg = "";
+      el.mermaidRenderBox.innerHTML = "";
+
+      const code = (mermaidCode || "").trim();
+      if (!code || typeof mermaid === "undefined") {
+        isMermaidDegraded = true;
+        syncFlowchartView();
+        return;
+      }
+
+      const renderId = `c-scaffold-flow-${++mermaidRenderSeq}`;
+      try {
+        const prepared = buildLinearFlowchartSource(code);
+        let svgOutput = "";
+        try {
+          const parseOk = await mermaid.parse(prepared.code);
+          if (parseOk === false) throw new Error("Prepared Mermaid parse failed");
+          svgOutput = (await mermaid.render(renderId, prepared.code)).svg;
+          latestFlowMeta = prepared;
+        } catch {
+          const parseRaw = await mermaid.parse(code);
+          if (parseRaw === false) throw new Error("Raw Mermaid parse returned false");
+          svgOutput = (await mermaid.render(`${renderId}-raw`, code)).svg;
+          latestFlowMeta = null;
+        }
+
+        latestMermaidSvg = svgOutput;
+        el.mermaidRenderBox.innerHTML = svgOutput;
+        enhanceFlowchartSvg(el.mermaidRenderBox, latestFlowMeta);
+
+        const svgEl = el.mermaidRenderBox.querySelector("svg");
+        const natural = measureSvgNaturalSize(svgEl, 360, 460);
+        const viewportW = Math.max(280, el.mermaidViewport.clientWidth - 32);
+        const viewportH = Math.max(400, el.mermaidViewport.clientHeight - 40);
+        inlineFlow.baseWidth = computeFitWidth(natural, viewportW, viewportH, 0.88);
+        applyFlowZoom(el.mermaidRenderBox, el.zoomResetBtn, inlineFlow, 1.0);
+        isMermaidDegraded = false;
+      } catch (err) {
+        console.warn("Mermaid 渲染失败，自动降级为启发式文字步骤:", err);
+        const orphan = document.getElementById(`d${renderId}`) || document.getElementById(renderId);
+        if (orphan) orphan.remove();
+        el.mermaidRenderBox.innerHTML = "";
+        isMermaidDegraded = true;
+      }
+      syncFlowchartView();
+    }
+
+    function openFlowModal() {
+      if (!latestMermaidSvg || isMermaidDegraded) return;
+      el.flowModal.classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+      el.modalCanvas.innerHTML = latestMermaidSvg;
+      enhanceFlowchartSvg(el.modalCanvas, latestFlowMeta);
+      const svgEl = el.modalCanvas.querySelector("svg");
+      const natural = measureSvgNaturalSize(svgEl, 480, 560);
+      const viewportW = Math.max(480, el.modalViewport.clientWidth - 64);
+      const viewportH = Math.max(460, el.modalViewport.clientHeight - 56);
+      modalFlow.baseWidth = computeFitWidth(natural, viewportW, viewportH, 0.95);
+      applyFlowZoom(el.modalCanvas, el.modalZoomResetBtn, modalFlow, 1.0);
+    }
+
+    function closeFlowModal() {
+      el.flowModal.classList.add("hidden");
+      document.body.style.overflow = "";
+    }
+
+    // =========================================================================
+    // 代码骨架与折叠锦囊渲染
+    // =========================================================================
+    function renderCodeSkeleton(code) {
+      rawSkeletonCode = (code || "").replace(/\r\n/g, "\n");
+      el.skeletonCodeTbody.innerHTML = "";
+
+      const lines = rawSkeletonCode.split("\n");
+      if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+
+      lines.forEach((rawLine, idx) => {
+        let highlighted = escapeHtml(rawLine);
+        if (typeof hljs !== "undefined") {
+          try {
+            highlighted = hljs.highlight(rawLine, { language: "c", ignoreIllegals: true }).value;
+          } catch {}
+        }
+        highlighted = highlighted.replace(/_{4,}/g, '<span class="blank-slot-pill">______</span>');
+
+        const tr = document.createElement("tr");
+        if (rawLine.includes("[空") || /_{4,}/.test(rawLine)) {
+          tr.className = "has-blank";
+        }
+        const lineNo = String(idx + 1).padStart(2, "0");
+        tr.innerHTML = `<td class="ln">${lineNo}</td><td class="lc hljs">${highlighted || " "}</td>`;
+        el.skeletonCodeTbody.appendChild(tr);
+      });
+    }
+
+    function renderBlanksAccordion(blanks) {
+      el.blanksContainer.innerHTML = "";
+      const items = Array.isArray(blanks) ? blanks : [];
+      if (items.length === 0) {
+        el.blanksContainer.innerHTML = '<p class="text-xs text-fg3 px-1">暂无对应锦囊提示。</p>';
+        return;
+      }
+
+      items.forEach((blank, idx) => {
+        const blankId = blank.id ?? idx + 1;
+        const details = document.createElement("details");
+        details.className = "group rounded-md border border-line1 hover:border-line2 open:border-line2 bg-elevated overflow-hidden transition-colors duration-120";
+
+        const summary = document.createElement("summary");
+        summary.className = "cursor-pointer list-none px-3 py-2 flex items-center justify-between gap-2 select-none hover:bg-white/[0.02] transition-colors";
+        summary.innerHTML = `
+          <div class="flex items-center gap-2">
+            <span class="px-1.5 py-0.5 rounded-xs bg-[var(--blank-soft)] border border-[var(--blank-line)] text-blank text-xs font-mono num-tabular">空 ${escapeHtml(blankId)}</span>
+            <span class="text-sm font-normal text-fg2 group-open:text-fg1">思考引导</span>
+          </div>
+          <svg class="w-3.5 h-3.5 text-fg4 transition-transform duration-150 group-open:rotate-180" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        `;
+
+        const body = document.createElement("div");
+        body.className = "hint-body px-3 py-3 text-sm text-fg2 bg-inset border-t border-line1";
+        body.textContent = blank.hint || "请结合右侧启发导图，思考该处的数据流向与边界条件。";
+
+        details.appendChild(summary);
+        details.appendChild(body);
+        el.blanksContainer.appendChild(details);
+      });
+    }
+
+    async function renderScaffoldResult(data, chapter, providerUsed, elapsedSec) {
+      el.metaChapter.textContent = chapter;
+      const blankCount = (data.skeleton_code || "").split("[空").length - 1;
+      el.metaBlanks.textContent = `挖空 ${blankCount} 处`;
+      el.metaLatency.textContent = `${elapsedSec.toFixed(1)}s`;
+
+      const providerLabelMap = {
+        primary: "primary · deepseek",
+        backup: "backup (failover)",
+        mock: "mock · offline",
+        "safety-guard": "safety-guard"
+      };
+      el.metaProvider.textContent = providerLabelMap[providerUsed] || providerUsed || "";
+
+      // 核心变量卡片（变量名与类型保留等宽，用途说明用 13px 清晰中文）
+      el.variablesGrid.innerHTML = "";
+      const vars = Array.isArray(data.variables) ? data.variables : [];
+      if (vars.length === 0) {
+        el.variablesGrid.innerHTML = '<div class="text-xs text-fg3 col-span-full">本题未额外规划变量。</div>';
+      } else {
+        vars.forEach((v) => {
+          const card = document.createElement("div");
+          card.className = "rounded-md border border-line1 hover:border-line2 bg-elevated p-3 space-y-1 transition-colors duration-120";
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <code class="text-sm font-medium text-fg1 truncate">${escapeHtml(v.name)}</code>
+              <code class="text-2xs px-1.5 py-0.5 rounded-xs bg-white/[0.05] text-fg3 shrink-0">${escapeHtml(v.type)}</code>
+            </div>
+            <p class="text-sm text-fg3">${escapeHtml(v.purpose)}</p>
+          `;
+          el.variablesGrid.appendChild(card);
+        });
+      }
+
+      renderCodeSkeleton(data.skeleton_code);
+      renderBlanksAccordion(data.blanks);
+
+      switchRightState("result");
+      await renderFlowchartWithFallback(data.mermaid, data.fallback_steps);
+    }
+
+    // =========================================================================
+    // 核心提交逻辑与分步进度条
+    // =========================================================================
+    function applyLoadingStep(stepIdx) {
+      const step = LOADING_STEPS[stepIdx] || LOADING_STEPS[LOADING_STEPS.length - 1];
+      el.loadingSubtext.textContent = step.text;
+      el.loadingPct.textContent = `${step.pct}%`;
+      el.loadingProgress.style.width = `${step.pct}%`;
+    }
+
+    function startLoadingTicker() {
+      let stepIdx = 0;
+      applyLoadingStep(0);
+      clearInterval(loadingTimer);
+      loadingTimer = setInterval(() => {
+        stepIdx = Math.min(LOADING_STEPS.length - 1, stepIdx + 1);
+        applyLoadingStep(stepIdx);
+      }, 1400);
+    }
+
+    function stopLoadingTicker() {
+      clearInterval(loadingTimer);
+      loadingTimer = null;
+    }
+
+    async function handleSubmit() {
+      const problem = el.problemInput.value.trim();
+
+      if (!problem) {
+        showInputAlert("请先输入一道基础 C 语言题目或你的中文解题思路，再点击生成。", "warn");
+        el.problemInput.focus();
+        return;
+      }
+      if (problem.length > MAX_LENGTH) {
+        showInputAlert(`输入内容不能超过 ${MAX_LENGTH} 字（当前 ${problem.length} 字），请精简后再试。`, "error");
+        el.problemInput.focus();
+        return;
+      }
+
+      showInputAlert("");
+      setLoading(true);
+      startLoadingTicker();
+      switchRightState("loading");
+      const startedAt = performance.now();
+
+      try {
+        const resp = await fetch("/api/scaffold", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chapter: selectedChapter, problem })
+        });
+
+        const elapsedSec = (performance.now() - startedAt) / 1000;
+        const providerUsed = resp.headers.get("X-Provider-Used") || "";
+        const data = await resp.json().catch(() => null);
+
+        if (!resp.ok) {
+          const errMsg = (data && data.message) || `请求失败（状态码 ${resp.status}），请稍后重试。`;
+          showNoticeCard({
+            kind: "error",
+            title: resp.status === 400 ? "请检查输入内容" : "服务暂时不可用",
+            message: errMsg
+          });
+          return;
+        }
+
+        if (!data || typeof data.rejected !== "boolean") {
+          showNoticeCard({
+            kind: "error",
+            title: "响应格式异常",
+            message: "后端返回的数据格式不完整，请稍后重试。"
+          });
+          return;
+        }
+
+        if (data.rejected) {
+          showNoticeCard({
+            kind: "rejected",
+            title: "思维脚手架护航拦截",
+            message: data.reject_reason || "当前输入不在 C99 思维脚手架支持范围内，请输入对应章节的 C 语言题目或中文思路。"
+          });
+          return;
+        }
+
+        await renderScaffoldResult(data, selectedChapter, providerUsed, elapsedSec);
+      } catch {
+        showNoticeCard({
+          kind: "error",
+          title: "无法连接到本地服务",
+          message: "请确认「C语起手式」服务窗口正在运行后重试。"
+        });
+      } finally {
+        stopLoadingTicker();
+        setLoading(false);
+      }
+    }
+
+    function setLoading(loading) {
+      el.submitBtn.disabled = loading;
+      el.submitSpinner.classList.toggle("hidden", !loading);
+      el.submitBtnText.textContent = loading ? "正在构建脚手架..." : "生成思维脚手架";
+    }
+
+    // =========================================================================
+    // 健康检测与事件绑定
+    // =========================================================================
+    async function checkHealth() {
+      try {
+        const resp = await fetch("/api/health");
+        const info = await resp.json();
+        isMockMode = Boolean(info.mock_mode);
+        if (isMockMode) {
+          el.healthDot.className = "w-1.5 h-1.5 rounded-full bg-blank";
+          el.healthText.textContent = "离线演示模式";
+        } else if (Array.isArray(info.configured_providers) && info.configured_providers.length > 0) {
+          el.healthDot.className = "w-1.5 h-1.5 rounded-full health-dot-ok";
+          el.healthText.textContent = `AI 就绪 (${info.configured_providers.length} 路)`;
+        } else {
+          el.healthDot.className = "w-1.5 h-1.5 rounded-full bg-err";
+          el.healthText.textContent = "待配置 .env";
+        }
+      } catch {
+        el.healthDot.className = "w-1.5 h-1.5 rounded-full bg-err";
+        el.healthText.textContent = "服务未连接";
+      }
+      renderQuickSamples();
+    }
+
+    el.settingsBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleSettingsPopover();
+    });
+    el.settingsCloseBtn.addEventListener("click", () => toggleSettingsPopover(false));
+    el.glassToggleBtn.addEventListener("click", () => {
+      const currentlyOn = el.glassToggleBtn.getAttribute("aria-checked") === "true";
+      applyGlassPreference(!currentlyOn);
+    });
+    el.clearDraftBtn.addEventListener("click", () => {
+      el.problemInput.value = "";
+      updateCharCounter();
+      try { localStorage.removeItem(STORAGE_KEY_DRAFT); } catch {}
+      showInputAlert("");
+      toggleSettingsPopover(false);
+    });
+    document.addEventListener("click", (e) => {
+      if (!el.settingsPopover.classList.contains("hidden") &&
+          !el.settingsPopover.contains(e.target) &&
+          !el.settingsBtn.contains(e.target)) {
+        toggleSettingsPopover(false);
+      }
+    });
+
+    el.problemInput.addEventListener("input", () => {
+      updateCharCounter();
+      saveDraft();
+    });
+    el.problemInput.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !el.submitBtn.disabled) {
+        e.preventDefault();
+        handleSubmit();
+      }
+    });
+    el.clearBtn.addEventListener("click", () => {
+      el.problemInput.value = "";
+      updateCharCounter();
+      saveDraft();
+      showInputAlert("");
+      el.problemInput.focus();
+    });
+    el.submitBtn.addEventListener("click", handleSubmit);
+    el.noticeBackBtn.addEventListener("click", () => el.problemInput.focus());
+
+    el.zoomOutBtn.addEventListener("click", () => applyFlowZoom(el.mermaidRenderBox, el.zoomResetBtn, inlineFlow, inlineFlow.scale - inlineFlow.step));
+    el.zoomInBtn.addEventListener("click", () => applyFlowZoom(el.mermaidRenderBox, el.zoomResetBtn, inlineFlow, inlineFlow.scale + inlineFlow.step));
+    el.zoomResetBtn.addEventListener("click", () => applyFlowZoom(el.mermaidRenderBox, el.zoomResetBtn, inlineFlow, 1.0));
+    el.flowExpandBtn.addEventListener("click", openFlowModal);
+    el.toggleStepsBtn.addEventListener("click", () => {
+      if (isMermaidDegraded) return;
+      isShowingSteps = !isShowingSteps;
+      syncFlowchartView();
+    });
+
+    el.modalZoomOutBtn.addEventListener("click", () => applyFlowZoom(el.modalCanvas, el.modalZoomResetBtn, modalFlow, modalFlow.scale - modalFlow.step));
+    el.modalZoomInBtn.addEventListener("click", () => applyFlowZoom(el.modalCanvas, el.modalZoomResetBtn, modalFlow, modalFlow.scale + modalFlow.step));
+    el.modalZoomResetBtn.addEventListener("click", () => applyFlowZoom(el.modalCanvas, el.modalZoomResetBtn, modalFlow, 1.0));
+    el.flowModalCloseBtn.addEventListener("click", closeFlowModal);
+    el.flowModal.addEventListener("click", (e) => {
+      if (e.target === el.flowModal) closeFlowModal();
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        toggleSettingsPopover(false);
+        if (!el.flowModal.classList.contains("hidden")) closeFlowModal();
+      }
+    });
+
+    bindDragPanAndWheelZoom(el.mermaidViewport, el.mermaidRenderBox, el.zoomResetBtn, inlineFlow);
+    bindDragPanAndWheelZoom(el.modalViewport, el.modalCanvas, el.modalZoomResetBtn, modalFlow);
+
+    el.copyCodeBtn.addEventListener("click", async () => {
+      if (!rawSkeletonCode) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(rawSkeletonCode);
+        } else {
+          const temp = document.createElement("textarea");
+          temp.value = rawSkeletonCode;
+          document.body.appendChild(temp);
+          temp.select();
+          document.execCommand("copy");
+          temp.remove();
+        }
+        el.copyCodeText.textContent = "已复制";
+        setTimeout(() => { el.copyCodeText.textContent = "复制骨架"; }, 2000);
+      } catch {
+        el.copyCodeText.textContent = "复制失败";
+        setTimeout(() => { el.copyCodeText.textContent = "复制骨架"; }, 2000);
+      }
+    });
+
+    // 初始化
+    initGlassPreference();
+    restoreDraft();
+    renderChapters();
+    renderQuickSamples();
+    updateCharCounter();
+    checkHealth();
+  </script>
+</body>
+</html>

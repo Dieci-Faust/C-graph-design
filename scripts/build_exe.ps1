@@ -1,0 +1,53 @@
+﻿# ============================================================================
+# C语起手式（C-Scaffold）Windows .exe 一键构建脚本
+# 用法（PowerShell）：.\scripts\build_exe.ps1
+# 产出：项目根目录下的 C语起手式.exe（双击即用，自带高辨识度自定义图标）
+# ============================================================================
+
+$ErrorActionPreference = "Stop"
+
+$RootDir = Split-Path -Parent $PSScriptRoot
+$Python = Join-Path $RootDir ".venv\Scripts\python.exe"
+$ExeName = "C语起手式"
+
+if (-not (Test-Path $Python)) {
+    throw "未找到虚拟环境 $Python，请先创建 .venv 并安装 requirements.txt。"
+}
+
+Write-Host "[1/3] 正在生成高辨识度多尺寸应用图标..." -ForegroundColor Cyan
+& $Python (Join-Path $RootDir "assets\generate_icon.py")
+if ($LASTEXITCODE -ne 0) { throw "图标生成失败" }
+
+Write-Host "[2/3] 正在使用 PyInstaller 打包原生 Windows .exe..." -ForegroundColor Cyan
+Push-Location $RootDir
+try {
+    & $Python -m PyInstaller `
+        --noconfirm `
+        --clean `
+        --onefile `
+        --console `
+        --name $ExeName `
+        --icon "assets\app_icon.ico" `
+        --add-data "frontend\index.html;frontend" `
+        --add-data "skills;skills" `
+        --add-data "assets\app_icon.ico;assets" `
+        --add-data "assets\app_icon.png;assets" `
+        --hidden-import "uvicorn.logging" `
+        --hidden-import "uvicorn.loops.auto" `
+        --hidden-import "uvicorn.protocols.http.auto" `
+        --hidden-import "uvicorn.protocols.websockets.auto" `
+        --hidden-import "uvicorn.lifespan.on" `
+        --hidden-import "anyio._backends._asyncio" `
+        "launcher.py"
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller 打包失败" }
+} finally {
+    Pop-Location
+}
+
+Write-Host "[3/3] 正在复制可执行文件到项目根目录..." -ForegroundColor Cyan
+$BuiltExe = Join-Path $RootDir "dist\$ExeName.exe"
+$TargetExe = Join-Path $RootDir "$ExeName.exe"
+Copy-Item -Force $BuiltExe $TargetExe
+
+$SizeMB = [math]::Round((Get-Item $TargetExe).Length / 1MB, 1)
+Write-Host "打包完成：$TargetExe（大小：${SizeMB} MB）" -ForegroundColor Green
