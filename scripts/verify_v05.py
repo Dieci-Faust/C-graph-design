@@ -40,14 +40,19 @@ def run_offline_suite() -> bool:
     print("=== 模式 1：V0.5 离线工程与契约自检（无需 API Key） ===\n")
     all_ok = True
 
-    # T1: 前端页面托管 & 健康检查
+    # T1: 前端页面、离线导图组件与健康检查
     r_index = client.get("/")
+    r_mermaid = client.get("/assets/mermaid.min.js")
     r_health = client.get("/api/health")
     health = r_health.json()
     all_ok &= check(
-        "T1 首页静态托管与健康检查",
+        "T1 首页与本地导图组件托管、健康检查",
         r_index.status_code == 200
         and "C语起手式" in r_index.text
+        and '/assets/mermaid.min.js' in r_index.text
+        and r_mermaid.status_code == 200
+        and r_mermaid.headers["content-type"].startswith("text/javascript")
+        and bool(r_mermaid.content)
         and r_health.status_code == 200
         and health.get("skills_ready") is True,
         f"skills_ready={health.get('skills_ready')}, index_bytes={len(r_index.text)}",

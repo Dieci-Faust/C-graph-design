@@ -106,7 +106,7 @@ def print_banner(url: str, auto_mock: bool) -> None:
         mode_text = f"真实 AI 模式（{label}，共 {len(providers)} 路）"
 
     print("=" * 64)
-    print("  C语起手式（C-Scaffold）V0.5  —  大一 C99 思维脚手架助手")
+    print(f"  C语起手式（C-Scaffold）v{app_module.APP_VERSION}  —  大一 C99 思维脚手架助手")
     print("=" * 64)
     print(f"  访问地址 : {url}")
     print(f"  运行模式 : {mode_text}")

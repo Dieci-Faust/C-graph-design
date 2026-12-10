@@ -73,8 +73,8 @@
   <!-- Highlight.js（下方自定义低饱和 Linear 代码配色） -->
   <script src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/highlight.min.js"></script>
 
-  <!-- Mermaid.js -->
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+  <!-- Mermaid 11.17.2 随应用提供，避免导图依赖 CDN 连通性。 -->
+  <script src="/assets/mermaid.min.js"></script>
 
   <style>
     :root {
@@ -102,6 +102,8 @@
       --accent-hi:   #7c86e8;
       --accent-soft: rgba(94, 106, 210, 0.14);
       --accent-ring: rgba(94, 106, 210, 0.35);
+      --display-font: "STKaiti", "Kaiti SC", "KaiTi", "Microsoft YaHei UI", sans-serif;
+      --diagram-font: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
 
       /* 语义色（仅用于挖空与状态） */
       --blank:      #e2b93b;
@@ -160,14 +162,6 @@
       letter-spacing: 0;
     }
 
-    /* 空态主标题极淡竖向渐变（无发光阴影） */
-    .hero-title-gradient {
-      background: linear-gradient(180deg, #f7f8f8 30%, #a8adb6 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-    }
-
     /* 全局键盘焦点环 */
     :focus-visible {
       outline: none;
@@ -186,6 +180,180 @@
       border: 1px solid var(--line-1);
       border-radius: 8px;
       overflow: hidden;
+    }
+
+    .workbench-width {
+      width: min(1600px, calc(100% - 48px));
+      margin-inline: auto;
+    }
+
+    .workbench-topbar {
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--line-2);
+    }
+
+    .workbench-topbar .workbench-width { min-height: 68px; }
+
+    .workbench-wordmark,
+    .workbench-display-title,
+    .workbench-panel-title {
+      font-family: var(--display-font);
+      font-weight: 400;
+      color: var(--fg-1);
+    }
+
+    .workbench-wordmark {
+      font-size: 34px;
+      line-height: 1.24;
+      letter-spacing: 0.025em;
+      white-space: nowrap;
+    }
+
+    .workbench-display-title { font-size: 26px; line-height: 1.4; letter-spacing: 0.025em; }
+    .workbench-panel-title { font-size: 21px; line-height: 1.35; }
+    .workbench-subsection-title { font-size: 17px; }
+
+    .workbench-prep {
+      display: grid;
+      gap: 15px;
+      padding-block: 16px 18px;
+    }
+
+    .workbench-chapter-region {
+      display: grid;
+      grid-template-columns: max-content minmax(0, 1fr);
+      align-items: center;
+      gap: 8px 20px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--line-1);
+    }
+
+    .workbench-chapter-scope {
+      grid-column: 2;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 2px 18px;
+    }
+
+    .workbench-step {
+      display: inline-grid;
+      place-items: center;
+      width: 24px;
+      height: 24px;
+      flex: none;
+      border: 1px solid var(--accent-ring);
+      border-radius: 5px;
+      background: var(--accent-soft);
+      color: var(--fg-1);
+      font: 450 12px/1 "JetBrains Mono", Consolas, monospace;
+    }
+
+    .workbench-step-submit {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+
+    .workbench-chapters {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 7px;
+    }
+
+    .workbench-chapters .lin-nav-item {
+      min-height: 40px;
+      height: auto;
+      padding-inline: 11px;
+      border: 1px solid var(--line-1);
+      background: var(--bg-panel);
+      font-size: 14px;
+      font-weight: 450;
+    }
+
+    .workbench-chapters .lin-nav-item:hover { background: var(--bg-hover); }
+    .workbench-chapters .lin-nav-item.active {
+      border-color: var(--accent-ring);
+      background: var(--accent-soft);
+      font-weight: 560;
+    }
+
+    .workbench-prep .lin-textarea { display: block; min-height: 108px; font-weight: 450; }
+
+    .workbench-example-menu { position: relative; }
+
+    .workbench-example-menu > summary::after {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-right: 1px solid currentColor;
+      border-bottom: 1px solid currentColor;
+      transform: translateY(-2px) rotate(45deg);
+    }
+
+    .workbench-example-menu[open] > div {
+      position: absolute;
+      z-index: 10;
+      bottom: calc(100% + 6px);
+      left: 0;
+      display: grid;
+      gap: 6px;
+      width: max-content;
+      min-width: 150px;
+      padding: 8px;
+      border: 1px solid var(--line-2);
+      border-radius: 8px;
+      background: var(--bg-elevated);
+    }
+
+    .workbench-prep .lin-btn-primary { height: 42px; font-size: 14px; font-weight: 560; }
+    #blank-hint-jump { font-weight: 560; }
+
+    .workbench-placeholder {
+      display: grid;
+      grid-template-columns: .95fr 1fr;
+      align-items: center;
+      gap: 26px;
+      padding: clamp(22px, 4vw, 54px);
+    }
+
+    .workbench-result-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+      grid-template-areas: "code flow";
+      align-items: start;
+      gap: 14px;
+    }
+
+    .workbench-code { grid-area: code; }
+    .workbench-flow { grid-area: flow; }
+
+    .workbench-panel-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      min-height: 49px;
+      padding: 8px 14px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--line-1);
+    }
+
+    #mermaid-viewport { height: clamp(420px, 62vh, 580px); }
+
+    @media (max-width: 940px) {
+      .workbench-chapter-region { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+      .workbench-chapter-scope { grid-column: 1; }
+      .workbench-chapters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr)); }
+    }
+
+    @media (max-width: 760px) {
+      .workbench-width { width: calc(100% - 24px); }
+      .workbench-topbar .workbench-width { min-height: 60px; }
+      .workbench-wordmark { font-size: clamp(23px, 6.4vw, 29px); }
+      .workbench-placeholder { grid-template-columns: 1fr; gap: 14px; }
+      .workbench-result-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "flow" "code"; }
+      #mermaid-viewport { height: 392px; }
     }
 
     /* ==================== 浮层与弹窗（仅在真实透底处保留毛玻璃） ==================== */
@@ -391,15 +559,15 @@
       background: var(--accent);
     }
 
-    /* 输入框（14px / 24px 中文舒适阅读） */
+    /* 题目输入和导图节点优先满足连续阅读 */
     .lin-textarea {
       width: 100%;
       border-radius: 6px;
       border: 1px solid var(--line-1);
       background: var(--bg-inset);
       padding: 10px 12px;
-      font-size: 14px;
-      line-height: 24px;
+      font-size: 16px;
+      line-height: 25px;
       font-weight: 330;
       letter-spacing: 0.01em;
       color: var(--fg-1);
@@ -519,13 +687,13 @@
       box-shadow: none;
     }
 
-    /* ==================== 代码区（低饱和 Linear 语法配色 + Diff 挖空左色条） ==================== */
+    /* ==================== 骨架代码 ==================== */
     .lin-code-table {
       width: 100%;
       border-collapse: collapse;
       font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-      font-size: 12px;
-      line-height: 20px;
+      font-size: 14px;
+      line-height: 24px;
       font-weight: 400;
     }
 
@@ -542,7 +710,7 @@
       min-width: 36px;
       padding: 0 10px 0 12px;
       text-align: right;
-      color: var(--fg-4);
+      color: var(--fg-3);
       user-select: none;
       vertical-align: top;
     }
@@ -553,17 +721,21 @@
       color: var(--fg-2);
     }
 
-    .lin-code-table tr.has-blank {
-      background: var(--blank-soft);
-    }
-
-    .lin-code-table tr.has-blank:hover {
-      background: rgba(226, 185, 59, 0.13);
+    @media (max-width: 1120px) {
+      .lin-code-table { table-layout: fixed; }
+      .lin-code-table td.lc { white-space: pre-wrap; overflow-wrap: anywhere; }
     }
 
     .lin-code-table tr.has-blank td.ln {
       color: var(--blank);
-      box-shadow: inset 2px 0 0 var(--blank);
+    }
+
+    .lin-code-table tr.is-current-blank {
+      background: var(--blank-soft);
+    }
+
+    .lin-code-table tr.is-current-blank td.ln {
+      box-shadow: inset 3px 0 0 var(--blank);
     }
 
     .blank-slot-pill {
@@ -577,18 +749,76 @@
       font-weight: 450;
     }
 
+    .hljs .blank-marker { color: var(--blank); font-style: normal; }
+    .blank-step-button { width: 100%; text-align: start; cursor: pointer; }
+    .blank-step-button:hover,
+    .blank-step-button[aria-pressed="true"],
+    #blanks-container .is-current-blank { border-color: var(--blank); }
+
     /* 低饱和 Linear 代码高亮 */
     .hljs { background: transparent; color: var(--fg-2); }
     .hljs-keyword, .hljs-type, .hljs-built_in { color: #c4a7e7; }
     .hljs-string, .hljs-regexp { color: #a3d9a5; }
     .hljs-number, .hljs-literal { color: #f0b37e; }
-    .hljs-comment, .hljs-quote { color: #5c626b; font-style: italic; }
+    .hljs-comment, .hljs-quote { color: var(--fg-3); }
     .hljs-title, .hljs-title.function_ { color: #8fb8f0; }
     .hljs-meta, .hljs-meta .hljs-keyword, .hljs-meta .hljs-string { color: #7f8792; }
     .hljs-params, .hljs-variable { color: var(--fg-2); }
     .hljs-operator, .hljs-punctuation { color: var(--fg-3); }
 
-    /* ==================== 流程图（克制点阵 + 清晰中文 + 无裁切胶囊连线标签） ==================== */
+    /* ==================== 流程图与顺序指引 ==================== */
+    .flow-guide-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 16px;
+      margin-bottom: 8px;
+      color: var(--fg-3);
+      font-size: 13px;
+    }
+
+    .flow-guide-legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+    .flow-line-swatch {
+      width: 22px;
+      border-top: 2px solid var(--guide-color, var(--accent-hi));
+    }
+
+    [data-guide="branch"] { --guide-color: var(--fg-3); }
+    [data-guide="return"] { --guide-color: var(--blank); }
+    .flow-line-swatch[data-guide="return"] { border-top-style: dashed; }
+
+    .flow-step-rail {
+      display: grid;
+      gap: 10px;
+    }
+
+    .flow-step {
+      position: relative;
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr);
+      align-items: start;
+      gap: 10px;
+    }
+
+    .flow-step:not(:last-child)::before {
+      content: "";
+      position: absolute;
+      inset-inline-start: 13px;
+      inset-block: 28px -10px;
+      border-inline-start: 2px solid var(--accent-hi);
+    }
+
+    .flow-step-number {
+      display: grid;
+      place-items: center;
+      height: 28px;
+      border: 1px solid var(--accent-ring);
+      border-radius: 50%;
+      background: var(--bg-panel);
+      color: var(--fg-1);
+      font-size: 13px;
+    }
+
     .flow-viewport {
       overflow: auto;
       cursor: grab;
@@ -620,13 +850,19 @@
 
     .flow-canvas svg .edgePath .path,
     .flow-canvas svg .flowchart-link {
-      stroke: rgba(255, 255, 255, 0.18) !important;
-      stroke-width: 1.3px !important;
+      stroke: var(--guide-color, var(--accent-hi)) !important;
+      stroke-width: 2px !important;
+    }
+
+    .flow-canvas svg .flowchart-link[data-guide="return"] {
+      stroke-dasharray: 6 4 !important;
     }
 
     .flow-canvas svg marker path {
-      fill: rgba(255, 255, 255, 0.32) !important;
-      stroke: rgba(255, 255, 255, 0.32) !important;
+      fill: var(--fg-3) !important;
+      stroke: var(--fg-3) !important;
+      fill: context-stroke !important;
+      stroke: context-stroke !important;
     }
 
     .flow-canvas svg .edgeLabel {
@@ -655,7 +891,7 @@
     .flow-canvas svg .edgeLabel tspan {
       fill: var(--fg-3) !important;
       color: var(--fg-3) !important;
-      font-family: "Inter", "MiSans", sans-serif !important;
+      font-family: var(--diagram-font) !important;
       font-size: 12px !important;
       font-weight: 330 !important;
       line-height: 18px !important;
@@ -692,10 +928,17 @@
       filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.3));
     }
 
+    .flow-canvas .node[data-blank-target] { cursor: pointer; }
+
+    .flow-canvas .node[data-blank-target]:is(:hover, :focus-visible, [aria-pressed="true"]) :is(rect, polygon, path) {
+      stroke: var(--blank) !important;
+      stroke-width: 2px !important;
+    }
+
     .flow-node-html {
-      font-family: "Inter", "MiSans", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-      font-size: 13px;
-      line-height: 20px;
+      font-family: var(--diagram-font);
+      font-size: 15px;
+      line-height: 22px;
       letter-spacing: 0.015em;
       color: var(--fg-1);
       text-align: center;
@@ -706,7 +949,7 @@
     .flow-node-badge {
       display: inline-flex;
       align-items: center;
-      font-family: "Inter", "MiSans", sans-serif;
+      font-family: var(--diagram-font);
       font-size: 12px;
       line-height: 18px;
       font-weight: 450;
@@ -732,7 +975,7 @@
     .flow-node-title {
       display: block;
       color: var(--fg-1);
-      font-weight: 330;
+      font-weight: 450;
     }
 
     /* ==================== 骨架屏 Shimmer 与微动效 ==================== */
@@ -791,117 +1034,23 @@
     ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
   </style>
 </head>
-<body class="min-h-screen flex flex-col lg:flex-row bg-app text-fg1 selection:bg-accent/35 selection:text-fg1">
+<body class="min-h-screen bg-app text-fg1 selection:bg-accent/35 selection:text-fg1">
 
-  <!-- ==================== 左侧边栏（Linear App Shell：融入背景，无外框） ==================== -->
-  <aside class="w-full lg:w-[296px] shrink-0 bg-app flex flex-col lg:min-h-screen">
-
-    <!-- 侧栏顶部：工作区品牌标识（14px medium，无伪加粗无框噪音） -->
-    <div class="h-12 px-4 flex items-center justify-between gap-2 shrink-0">
-      <div class="flex items-center gap-2.5 min-w-0">
+  <header class="workbench-topbar">
+    <div class="workbench-width flex items-center justify-between gap-3 py-2">
+      <div class="flex items-center gap-3 min-w-0">
         <img
           src="/assets/app_icon.png"
-          alt="C语起手式"
+          alt=""
           onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
-          class="w-6 h-6 rounded-sm shrink-0 object-cover"
+          class="h-[34px] w-[34px] rounded-md shrink-0 object-cover"
         />
-        <div style="display:none" class="w-6 h-6 rounded-sm bg-fg1 text-app font-medium items-center justify-center shrink-0 text-2xs">
-          C
-        </div>
-        <h1 class="text-base font-medium tracking-[0.02em] text-fg1 truncate">C语起手式</h1>
-      </div>
-      <span class="text-xs text-fg4 shrink-0">C-Scaffold</span>
-    </div>
-
-    <!-- 侧栏主体控件 -->
-    <div class="px-4 pb-4 pt-2 flex-1 flex flex-col gap-4">
-
-      <!-- 1. 章节导航列表 -->
-      <div>
-        <div class="flex items-center justify-between px-2 mb-2">
-          <span class="text-xs font-normal text-fg3">已学章节</span>
-          <span class="text-2xs num-tabular text-fg4">C99</span>
-        </div>
-
-        <div id="chapter-list" class="space-y-1"></div>
-
-        <div id="chapter-scope-hint" class="mt-3 text-sm text-fg3 bg-inset border border-line1 rounded-md p-3 space-y-1.5"></div>
+        <div style="display:none" aria-hidden="true" class="h-[34px] w-[34px] rounded-md bg-accent text-white font-mono items-center justify-center shrink-0">C</div>
+        <h1 class="workbench-wordmark">C语起手式</h1>
+        <span id="header-subtitle" class="hidden md:inline ml-1 pl-3 border-l border-line2 text-base text-fg3">C99 练习工作台</span>
       </div>
 
-      <div class="border-t border-line1"></div>
-
-      <!-- 2. 题目 / 思路输入 -->
-      <div>
-        <div class="flex items-center justify-between mb-2">
-          <label for="problem-input" class="text-xs font-normal text-fg3">题目或中文思路</label>
-          <div class="flex items-center gap-3 text-xs">
-            <button id="clear-btn" type="button" class="text-fg3 hover:text-fg1 transition-colors">清空</button>
-            <span id="char-counter" class="num-tabular text-fg4">0 / 500</span>
-          </div>
-        </div>
-
-        <textarea
-          id="problem-input"
-          rows="5"
-          placeholder="粘贴基础 C 题目，或用白话描述思路。例如：输入正整数 n，求 1 到 n 中所有偶数之和..."
-          class="lin-textarea"
-        ></textarea>
-
-        <!-- 0-Token 校验提示 -->
-        <div id="input-alert" class="hidden mt-2 text-xs rounded-sm px-3 py-2 border flex items-start gap-2">
-          <span class="shrink-0">!</span>
-          <span id="input-alert-text"></span>
-        </div>
-      </div>
-
-      <!-- 快捷填入示例 -->
-      <div>
-        <div class="text-xs font-normal text-fg3 mb-2">快速填入示例</div>
-        <div class="flex flex-wrap gap-2" id="sample-buttons"></div>
-      </div>
-
-      <!-- 主提交按钮（Linear 品牌靛蓝 + Inter Ctrl ↵ 键帽） -->
-      <div class="pt-1">
-        <button id="submit-btn" type="button" class="lin-btn-primary w-full justify-between">
-          <span class="w-10 shrink-0"></span>
-          <span class="inline-flex items-center gap-2">
-            <svg id="submit-spinner" class="hidden animate-spin h-3.5 w-3.5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-            </svg>
-            <span id="submit-btn-text">生成思维脚手架</span>
-          </span>
-          <kbd class="lin-kbd-on-accent shrink-0">Ctrl ↵</kbd>
-        </button>
-      </div>
-
-    </div>
-  </aside>
-
-  <!-- ==================== 右侧主区：抬起的 Linear 面板（8px 外边距） ==================== -->
-  <div class="flex-1 min-w-0 p-2 flex flex-col">
-    <main class="lin-shell-main flex-1 rounded-lg flex flex-col overflow-hidden">
-
-      <!-- 主面板顶栏（薄 48px） -->
-      <header class="h-12 px-4 border-b border-line1 flex items-center justify-between gap-4 shrink-0">
-
-        <!-- 左侧：默认副标题 / 结果态摘要条 -->
-        <div class="flex items-center gap-2 min-w-0">
-          <span id="header-subtitle" class="text-xs text-fg3 truncate">大一 C99 思维脚手架工作台</span>
-
-          <div id="header-result-meta" class="hidden flex items-center gap-2 min-w-0">
-            <span id="meta-chapter" class="text-sm font-medium text-fg1 truncate"></span>
-            <span class="text-fg4">·</span>
-            <span id="meta-blanks" class="px-2 py-0.5 rounded-xs bg-[var(--blank-soft)] border border-[var(--blank-line)] text-blank text-xs font-normal num-tabular shrink-0"></span>
-            <span class="text-fg4">·</span>
-            <span id="meta-latency" class="text-xs num-tabular text-fg4 shrink-0"></span>
-          </div>
-        </div>
-
-        <!-- 右侧：通道 chip + 状态指示 + API 接入按钮 + ghost 图标设置 -->
-        <div class="flex items-center gap-2.5 shrink-0 relative">
-          <span id="meta-provider" class="hidden px-2 py-0.5 rounded-xs bg-white/[0.04] border border-line1 text-fg3 text-xs"></span>
-
+        <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0 relative">
           <button
             id="health-badge"
             type="button"
@@ -917,7 +1066,7 @@
             type="button"
             title="配置模型 API 接入"
             aria-label="API 接入"
-            class="lin-btn lin-btn-sm lin-btn-normal"
+            class="lin-btn lin-btn-normal whitespace-nowrap"
           >
             <svg class="w-3.5 h-3.5 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" />
@@ -941,9 +1090,9 @@
           </button>
 
           <!-- 设置浮层 -->
-          <div id="settings-popover" class="hidden absolute right-0 top-9 w-72 lin-popover z-40 overflow-hidden">
+          <div id="settings-popover" class="hidden absolute right-0 top-full mt-2 w-72 lin-popover z-40 overflow-hidden">
             <div class="px-4 py-3 border-b border-line1 flex items-center justify-between">
-              <span class="text-sm font-medium text-fg1">外观与偏好</span>
+              <span class="workbench-panel-title">外观与偏好</span>
               <button id="settings-close-btn" type="button" class="lin-kbd hover:text-fg1 cursor-pointer">Esc</button>
             </div>
 
@@ -985,66 +1134,77 @@
             </div>
           </div>
         </div>
-      </header>
+    </div>
+  </header>
 
-      <!-- 主工作区内容容器 -->
-      <div class="flex-1 overflow-y-auto">
+  <main class="workbench-width pb-5">
+    <section class="workbench-prep" aria-label="练习准备">
+      <div class="workbench-chapter-region min-w-0">
+        <h2 class="workbench-panel-title flex items-center gap-2">
+          <span class="workbench-step" aria-hidden="true">1</span>已学章节
+        </h2>
+        <div id="chapter-list" class="workbench-chapters" role="group" aria-label="已学章节"></div>
+        <div id="chapter-scope-hint" class="workbench-chapter-scope text-sm text-fg3"></div>
+      </div>
+
+      <div class="min-w-0">
+        <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+          <label for="problem-input" class="workbench-panel-title inline-flex items-center gap-2">
+            <span class="workbench-step" aria-hidden="true">2</span>题目或中文思路
+          </label>
+          <div class="flex items-center gap-3 text-sm text-fg3">
+            <button id="clear-btn" type="button" class="font-semibold hover:text-fg1 transition-colors">清空</button>
+            <span id="char-counter" class="num-tabular">0 / 500</span>
+          </div>
+        </div>
+        <textarea
+          id="problem-input"
+          rows="3"
+          placeholder="粘贴一道 C 语言题目，或写下你的解题思路。"
+          class="lin-textarea"
+        ></textarea>
+        <div id="input-alert" class="hidden mt-2 text-sm rounded-sm px-3 py-2 border flex items-start gap-2">
+          <span class="shrink-0">!</span>
+          <span id="input-alert-text"></span>
+        </div>
+
+        <div class="mt-3 flex items-center justify-between gap-3 flex-wrap">
+          <div class="flex items-center flex-wrap gap-x-2 gap-y-1">
+            <span class="text-sm font-medium text-fg2">填入示例</span>
+            <div class="flex flex-wrap gap-1.5" id="sample-buttons"></div>
+            <details class="workbench-example-menu">
+              <summary class="lin-ghost-btn list-none">异常示例</summary>
+              <div id="demo-samples"></div>
+            </details>
+          </div>
+          <button id="submit-btn" type="button" class="lin-btn-primary shrink-0">
+            <span class="workbench-step workbench-step-submit" aria-hidden="true">3</span>
+            <svg id="submit-spinner" class="hidden animate-spin h-3.5 w-3.5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+            </svg>
+            <span id="submit-btn-text">生成思维脚手架</span>
+            <kbd class="lin-kbd-on-accent shrink-0">Ctrl ↵</kbd>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <div class="lin-shell-main rounded-lg overflow-hidden">
 
         <!-- 状态 A：初始引导态 -->
-        <div id="state-empty" class="state-enter p-6 space-y-6">
-          <div class="border-b border-line1 pb-6">
-            <div class="inline-flex items-center gap-2 text-sm text-fg3 mb-3">
-              <span class="w-1.5 h-1.5 rounded-full bg-accent"></span>
-              <span>C99 启发式脚手架</span>
-            </div>
-            <h2 class="text-2xl font-medium tracking-[0.01em] hero-title-gradient">
-              把中文想法，拆成写得出来的骨架
+        <div id="state-empty" class="state-enter workbench-placeholder">
+          <div>
+            <h2 class="workbench-display-title flex items-center gap-2">
+              <span class="workbench-step" aria-hidden="true">4</span>逐空思考
             </h2>
-            <p class="text-base text-fg3 mt-2 max-w-[38em]">
-              在左侧选择当前已学章节并输入题目，系统不会替你写完作业，而是生成同屏对照的变量规划、启发导图、核心挖空骨架与折叠锦囊。
-            </p>
+            <p class="mt-2 text-base text-fg3">生成后，点导图里的「思考空」定位代码。卡住时再打开对应锦囊。</p>
           </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <div class="bg-elevated border border-line1 hover:border-line2 rounded-md p-4 transition-colors duration-120 space-y-2">
-              <div class="flex items-center gap-2 text-base font-medium text-fg1">
-                <svg class="w-4 h-4 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" />
-                </svg>
-                <span>核心变量规划</span>
-              </div>
-              <p class="text-sm text-fg3">顶部横向卡片清晰列出变量名、C99 类型与大白话用途。</p>
-            </div>
-
-            <div class="bg-elevated border border-line1 hover:border-line2 rounded-md p-4 transition-colors duration-120 space-y-2">
-              <div class="flex items-center gap-2 text-base font-medium text-fg1">
-                <svg class="w-4 h-4 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
-                </svg>
-                <span>启发式逻辑导图</span>
-              </div>
-              <p class="text-sm text-fg3">关键节点以 <span class="text-blank">[思考空X]</span> 追问而不泄题，支持自由缩放与全屏。</p>
-            </div>
-
-            <div class="bg-elevated border border-line1 hover:border-line2 rounded-md p-4 transition-colors duration-120 space-y-2">
-              <div class="flex items-center gap-2 text-base font-medium text-fg1">
-                <svg class="w-4 h-4 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M17.25 6.75L22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3l-4.5 16.5" />
-                </svg>
-                <span>3~5 处核心挖空</span>
-              </div>
-              <p class="text-sm text-fg3">保留规范 C99 框架，与右侧导图同屏对照，支持一键复制。</p>
-            </div>
-
-            <div class="bg-elevated border border-line1 hover:border-line2 rounded-md p-4 transition-colors duration-120 space-y-2">
-              <div class="flex items-center gap-2 text-base font-medium text-fg1">
-                <svg class="w-4 h-4 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 18v-5.25m0 0a6.01 6.01 0 001.5-.189m-1.5.189a6.01 6.01 0 01-1.5-.189m3.75 7.478a12.06 12.06 0 01-4.5 0m3.75 2.383a14.406 14.406 0 01-3 0M14.25 18v-.192c0-.983.658-1.823 1.508-2.316a7.5 7.5 0 10-7.517 0c.85.493 1.509 1.333 1.509 2.316V18" />
-                </svg>
-                <span>逐空思考锦囊</span>
-              </div>
-              <p class="text-sm text-fg3">默认全部折叠，卡住时按需点开单条苏格拉底引导。</p>
-            </div>
+          <div class="flex items-center flex-wrap gap-3 bg-inset border border-line1 rounded-md px-4 py-3 text-base">
+            <span class="blank-slot-pill text-sm">思考空 2</span>
+            <span>当前整数要计入吗？</span>
+            <span class="text-fg3" aria-hidden="true">→</span>
+            <code><span class="hljs-keyword">if</span> (<span class="blank-slot-pill">______</span>)</code>
           </div>
         </div>
 
@@ -1053,7 +1213,7 @@
           <div class="border-b border-line1 pb-4 space-y-3">
             <div class="flex items-center justify-between gap-4">
               <div>
-                <h3 class="text-base font-medium text-fg1">正在构建 C99 启发式思维脚手架</h3>
+                <h3 class="workbench-panel-title">正在构建 C99 启发式思维脚手架</h3>
                 <p id="loading-subtext" class="text-sm text-fg3 mt-0.5">步骤 1/3：校验当前章节 C99 语法白名单...</p>
               </div>
               <span id="loading-pct" class="text-xs num-tabular text-fg4">33%</span>
@@ -1063,14 +1223,9 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div class="h-16 shimmer-box rounded-md"></div>
-            <div class="h-16 shimmer-box rounded-md"></div>
-            <div class="h-16 shimmer-box rounded-md"></div>
-          </div>
-          <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
-            <div class="xl:col-span-7 h-80 shimmer-box rounded-md"></div>
-            <div class="xl:col-span-5 h-80 shimmer-box rounded-md"></div>
+          <div class="workbench-result-grid">
+            <div class="workbench-code h-80 shimmer-box rounded-md"></div>
+            <div class="workbench-flow h-80 shimmer-box rounded-md"></div>
           </div>
         </div>
 
@@ -1079,7 +1234,7 @@
           <div class="max-w-xl space-y-3">
             <div class="flex items-center gap-2">
               <span id="notice-dot" class="w-2 h-2 rounded-full"></span>
-              <h3 id="notice-title" class="text-base font-medium text-fg1"></h3>
+              <h3 id="notice-title" class="workbench-panel-title"></h3>
             </div>
             <p id="notice-message" class="text-base text-fg3 whitespace-pre-line pl-4 border-l border-line2"></p>
             <div class="pt-1 pl-4 flex items-center gap-2 flex-wrap">
@@ -1090,65 +1245,27 @@
         </div>
 
         <!-- 状态 D：结果呈现态 -->
-        <div id="state-result" class="hidden state-enter p-4 space-y-4">
-
-          <!-- 核心变量规划 -->
-          <div>
-            <div class="flex items-center justify-between mb-2">
-              <span class="text-sm font-medium text-fg1">核心变量规划</span>
-              <span class="text-xs text-fg3">先定数据容器，再补全逻辑</span>
+        <div id="state-result" class="hidden state-enter p-3 sm:p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-line1">
+            <h2 class="workbench-display-title flex items-center gap-2">
+              <span class="workbench-step" aria-hidden="true">4</span>逐空思考
+            </h2>
+            <div id="header-result-meta" class="hidden flex items-center flex-wrap gap-2 text-sm text-fg3">
+              <span id="meta-chapter" class="font-medium text-fg1"></span>
+              <span id="meta-blanks" class="px-2 rounded-xs bg-[var(--blank-soft)] border border-[var(--blank-line)] text-blank num-tabular"></span>
+              <span id="meta-latency" class="num-tabular"></span>
+              <span id="meta-provider" class="hidden break-all"></span>
             </div>
-            <div id="variables-grid" class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));"></div>
+          </div>
+          <div class="flex items-center flex-wrap gap-x-3 gap-y-1">
+            <p id="blank-link-status" class="text-base text-fg2" role="status">点导图中的「思考空」，定位代码和锦囊。</p>
+            <button id="blank-hint-jump" type="button" class="hidden lin-btn lin-btn-sm lin-btn-normal">查看对应锦囊</button>
           </div>
 
-          <!-- 同屏双栏：左 7 栏（骨架 + 锦囊） / 右 5 栏（启发导图） -->
-          <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-
-            <!-- 左侧 7 栏：C99 挖空骨架 + 逐空思考锦囊 -->
-            <div class="xl:col-span-7 space-y-4 min-w-0">
-
-              <!-- C99 挖空骨架 -->
-              <article class="lin-subpanel">
-                <div class="px-4 h-10 border-b border-line1 bg-panel flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span class="text-sm font-medium text-fg1 truncate">C99 挖空骨架</span>
-                    <span class="hidden sm:inline text-2xs font-mono text-fg4">scaffold.c</span>
-                  </div>
-                  <button id="copy-code-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                    </svg>
-                    <span id="copy-code-text">复制骨架</span>
-                  </button>
-                </div>
-
-                <div class="overflow-x-auto py-3 bg-inset">
-                  <table class="lin-code-table">
-                    <tbody id="skeleton-code-tbody"></tbody>
-                  </table>
-                </div>
-
-                <div class="px-4 py-2 border-t border-line1 bg-panel text-xs text-fg3 flex items-center justify-between gap-2">
-                  <span>复制到本地 IDE 补全 <code class="text-blank">______</code> 处核心逻辑</span>
-                  <span class="hidden sm:inline text-2xs text-fg4">V2.0 · gcc check</span>
-                </div>
-              </article>
-
-              <!-- 逐空思考锦囊 -->
-              <article class="lin-subpanel bg-panel">
-                <div class="px-4 h-10 border-b border-line1 bg-panel flex items-center justify-between">
-                  <span class="text-sm font-medium text-fg1">逐空思考锦囊</span>
-                  <span class="text-xs text-fg3">默认折叠 · 按需点开单条</span>
-                </div>
-                <div id="blanks-container" class="p-3 space-y-2"></div>
-              </article>
-
-            </div>
-
-            <!-- 右侧 5 栏：启发逻辑导图 -->
-            <article class="xl:col-span-5 lin-subpanel min-w-0 flex flex-col">
-              <div class="px-4 h-10 border-b border-line1 bg-panel flex items-center justify-between gap-2">
-                <span class="text-sm font-medium text-fg1 truncate">启发逻辑导图</span>
+          <div class="workbench-result-grid">
+            <article class="workbench-flow lin-subpanel min-w-0 flex flex-col">
+              <div class="workbench-panel-heading">
+                <h3 class="workbench-panel-title">启发逻辑导图</h3>
 
                 <div class="flex items-center gap-1.5 shrink-0">
                   <div id="flow-zoom-controls" class="inline-flex items-center gap-1">
@@ -1170,52 +1287,99 @@
                       <span>全屏</span>
                     </button>
                   </div>
-                  <button id="toggle-steps-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal">文字步骤</button>
+                  <button id="toggle-steps-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal">顺序指引</button>
                 </div>
               </div>
 
               <div class="p-3 flex-1 flex flex-col bg-inset">
-                <div id="mermaid-degraded-banner" class="hidden mb-3 text-xs bg-[var(--blank-soft)] text-blank border border-[var(--blank-line)] rounded-sm px-3 py-2">
-                  流程图语法解析异常，已自动平滑降级为等价的启发式编号思考步骤。
+                <div id="mermaid-degraded-banner" class="hidden mb-3 text-sm text-fg3" role="status">
+                  详细导图暂不可用，已显示顺序指引。
                 </div>
 
-                <div id="mermaid-viewport" class="flow-viewport rounded-sm border border-line1 h-[480px] xl:h-[580px]">
+                <div id="flow-legend" class="flow-guide-legend" role="group" aria-label="连线图例">
+                  <span><i class="flow-line-swatch" aria-hidden="true"></i>主路径</span>
+                  <span><i class="flow-line-swatch" data-guide="branch" aria-hidden="true"></i>其他分支</span>
+                  <span><i class="flow-line-swatch" data-guide="return" aria-hidden="true"></i>返回前步</span>
+                </div>
+                <div id="mermaid-viewport" class="flow-viewport rounded-sm border border-line1">
                   <div id="mermaid-render-box" class="flow-canvas"></div>
                 </div>
 
-                <div id="flow-zoom-tip" class="mt-2 flex items-center justify-between gap-2 text-xs text-fg3 px-1">
+                <div id="flow-zoom-tip" class="mt-2 flex items-center justify-between flex-wrap gap-2 text-xs text-fg3 px-1">
                   <span class="inline-flex items-center gap-1.5">
                     <span class="w-2.5 h-2.5 rounded-xs bg-[var(--blank-soft)] border border-[var(--blank-line)] inline-block"></span>
-                    <span>对应左侧代码挖空</span>
+                    <span>点「思考空」定位代码</span>
                   </span>
-                  <span class="text-fg3">Ctrl + 滚轮缩放 · 拖拽平移</span>
+                  <span class="hidden sm:inline text-fg3">Ctrl + 滚轮缩放 · 拖拽平移</span>
                 </div>
 
                 <div id="fallback-steps-box" class="hidden">
-                  <ol id="fallback-steps-list" class="space-y-2 text-sm text-fg2"></ol>
+                  <ol id="fallback-steps-list" class="flow-step-rail text-base text-fg2"></ol>
                 </div>
               </div>
             </article>
+
+            <div class="workbench-code space-y-3 min-w-0">
+
+              <!-- C99 挖空骨架 -->
+              <article class="lin-subpanel">
+                <div class="workbench-panel-heading">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <h3 class="workbench-panel-title">C99 挖空骨架</h3>
+                    <span class="hidden sm:inline text-xs font-mono text-fg3">scaffold.c</span>
+                  </div>
+                  <button id="copy-code-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                    <span id="copy-code-text" class="font-semibold">复制骨架</span>
+                  </button>
+                </div>
+
+                <div class="px-3 py-2 border-b border-line1 bg-panel">
+                  <h4 class="workbench-panel-title workbench-subsection-title mb-1">核心变量</h4>
+                  <div id="variables-grid" class="grid gap-x-3 gap-y-2" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));"></div>
+                </div>
+
+                <div class="overflow-x-auto py-3 bg-inset">
+                  <table class="lin-code-table">
+                    <tbody id="skeleton-code-tbody"></tbody>
+                  </table>
+                </div>
+
+                <div class="px-4 py-2 border-t border-line1 bg-panel text-xs text-fg3 flex items-center justify-between gap-2">
+                  <span>复制到本地 IDE 补全 <code class="text-blank">______</code> 处核心逻辑</span>
+                </div>
+              </article>
+
+              <!-- 逐空思考锦囊 -->
+              <article class="lin-subpanel bg-panel">
+                <div class="workbench-panel-heading">
+                  <h3 class="workbench-panel-title">逐空思考锦囊</h3>
+                  <span class="text-sm text-fg3">按需展开</span>
+                </div>
+                <div id="blanks-container" class="p-3 space-y-2"></div>
+              </article>
+
+            </div>
 
           </div>
 
           <!-- 底部固定风险提示（课设 3.4 节） -->
           <div class="pt-3 border-t border-line1 text-xs text-fg3 flex items-center justify-between flex-wrap gap-2">
             <span>提示：AI 输出仅供参考，请结合教材核对语法边界与逻辑，独立补全挖空代码并上机调试。</span>
-            <span class="text-2xs text-fg4">C99 · NO SOURCE LEAKAGE</span>
           </div>
 
         </div>
-      </div>
-    </main>
-  </div>
+    </div>
+  </main>
 
   <!-- ==================== 全屏自由缩放流程图弹窗 ==================== -->
   <div id="flow-modal" class="hidden fixed inset-0 z-50 lin-modal-backdrop flex items-center justify-center p-4">
     <div class="lin-modal-panel w-full max-w-[1440px] h-[88vh] flex flex-col overflow-hidden">
-      <div class="px-4 h-12 border-b border-line1 bg-panel flex items-center justify-between gap-3 shrink-0">
+      <div class="workbench-panel-heading shrink-0">
         <div class="flex items-center gap-2">
-          <span class="text-base font-medium text-fg1">启发逻辑导图 · 全屏画布</span>
+          <span class="workbench-panel-title">启发逻辑导图 · 全屏画布</span>
           <span class="text-xs text-fg3 hidden sm:inline">50%~300% 自由缩放 · Ctrl + 滚轮 · 鼠标拖拽</span>
         </div>
         <div class="flex items-center gap-2">
@@ -1236,6 +1400,11 @@
           </button>
         </div>
       </div>
+      <div class="flow-guide-legend px-4 pt-2" role="group" aria-label="连线图例">
+        <span><i class="flow-line-swatch" aria-hidden="true"></i>主路径</span>
+        <span><i class="flow-line-swatch" data-guide="branch" aria-hidden="true"></i>其他分支</span>
+        <span><i class="flow-line-swatch" data-guide="return" aria-hidden="true"></i>返回前步</span>
+      </div>
       <div id="modal-mermaid-viewport" class="flow-viewport flex-1">
         <div id="modal-mermaid-canvas" class="flow-canvas"></div>
       </div>
@@ -1248,7 +1417,7 @@
       <!-- 弹窗顶栏 -->
       <div class="px-5 h-12 border-b border-line1 bg-panel flex items-center justify-between gap-3 shrink-0">
         <div class="flex items-center gap-2.5 min-w-0">
-          <span class="text-base font-medium text-fg1 truncate">模型 API 接入配置</span>
+          <span class="workbench-panel-title truncate">模型 API 接入配置</span>
           <span id="api-modal-current-badge" class="hidden sm:inline-flex px-2 py-0.5 rounded-xs bg-white/[0.04] border border-line1 text-xs text-fg3 truncate max-w-[200px]"></span>
         </div>
         <button id="api-modal-close-btn" type="button" class="lin-ghost-btn shrink-0">
@@ -1414,6 +1583,9 @@
     let isMermaidDegraded = false;
     let mermaidRenderSeq = 0;
     let loadingTimer = null;
+    let activeBlankId = null;
+    const codeRowsByBlank = new Map();
+    const hintsByBlank = new Map();
 
     const inlineFlow = { scale: 1.0, baseWidth: 380, min: 0.5, max: 2.5, step: 0.2 };
     const modalFlow = { scale: 1.0, baseWidth: 580, min: 0.5, max: 3.0, step: 0.2 };
@@ -1433,15 +1605,15 @@
           secondaryColor: "#1a1b1e",
           tertiaryColor: "#151618",
           edgeLabelBackground: "#151618",
-          fontFamily: "'Inter', 'MiSans', 'Microsoft YaHei UI', sans-serif",
-          fontSize: "13px"
+          fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--diagram-font").trim(),
+          fontSize: "15px"
         },
         securityLevel: "loose",
         suppressErrorRendering: true,
         flowchart: {
           useMaxWidth: false,
           htmlLabels: true,
-          curve: "basis",
+          curve: "linear",
           nodeSpacing: 32,
           rankSpacing: 36,
           padding: 12,
@@ -1454,7 +1626,6 @@
     // DOM 引用（保留全部既有 ID）
     // =========================================================================
     const el = {
-      headerSubtitle: document.getElementById("header-subtitle"),
       headerResultMeta: document.getElementById("header-result-meta"),
       healthBadge: document.getElementById("health-badge"),
       healthDot: document.getElementById("health-dot"),
@@ -1495,6 +1666,7 @@
       inputAlert: document.getElementById("input-alert"),
       inputAlertText: document.getElementById("input-alert-text"),
       sampleButtons: document.getElementById("sample-buttons"),
+      demoSamples: document.getElementById("demo-samples"),
       submitBtn: document.getElementById("submit-btn"),
       submitSpinner: document.getElementById("submit-spinner"),
       submitBtnText: document.getElementById("submit-btn-text"),
@@ -1526,6 +1698,7 @@
       flowExpandBtn: document.getElementById("flow-expand-btn"),
       toggleStepsBtn: document.getElementById("toggle-steps-btn"),
       mermaidDegradedBanner: document.getElementById("mermaid-degraded-banner"),
+      flowLegend: document.getElementById("flow-legend"),
       mermaidViewport: document.getElementById("mermaid-viewport"),
       mermaidRenderBox: document.getElementById("mermaid-render-box"),
       flowZoomTip: document.getElementById("flow-zoom-tip"),
@@ -1536,6 +1709,8 @@
       copyCodeText: document.getElementById("copy-code-text"),
       skeletonCodeTbody: document.getElementById("skeleton-code-tbody"),
       blanksContainer: document.getElementById("blanks-container"),
+      blankLinkStatus: document.getElementById("blank-link-status"),
+      blankHintJump: document.getElementById("blank-hint-jump"),
 
       flowModal: document.getElementById("flow-modal"),
       flowModalCloseBtn: document.getElementById("flow-modal-close-btn"),
@@ -1637,7 +1812,6 @@
       });
 
       const isResult = state === "result";
-      el.headerSubtitle.classList.toggle("hidden", isResult);
       el.headerResultMeta.classList.toggle("hidden", !isResult);
       el.metaProvider.classList.toggle("hidden", !isResult || !el.metaProvider.textContent);
     }
@@ -1673,13 +1847,14 @@
     // =========================================================================
     // 章节导航与快捷示例
     // =========================================================================
-    function renderChapters() {
+    function renderChapters(focusSelected = false) {
       el.chapterList.innerHTML = "";
       CHAPTERS.forEach((item) => {
         const active = item.name === selectedChapter;
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = active ? "lin-nav-item active" : "lin-nav-item";
+        btn.setAttribute("aria-pressed", String(active));
         btn.innerHTML = `
           <span class="flex items-center gap-2 min-w-0">
             <span class="font-sans num-tabular text-xs ${active ? "text-fg3" : "text-fg4"}">${item.code}</span>
@@ -1688,10 +1863,11 @@
         `;
         btn.addEventListener("click", () => {
           selectedChapter = item.name;
-          renderChapters();
+          renderChapters(true);
           saveDraft();
         });
         el.chapterList.appendChild(btn);
+        if (active && focusSelected) btn.focus();
       });
 
       const current = CHAPTERS.find((c) => c.name === selectedChapter);
@@ -1719,6 +1895,7 @@
 
     function renderQuickSamples() {
       el.sampleButtons.innerHTML = "";
+      el.demoSamples.innerHTML = "";
       QUICK_SAMPLES.filter((s) => !s.mockOnly || isMockMode).forEach((sample) => {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -1733,9 +1910,10 @@
           updateCharCounter();
           saveDraft();
           showInputAlert("");
+          if (sample.guard) el.demoSamples.closest("details").open = false;
           el.problemInput.focus();
         });
-        el.sampleButtons.appendChild(btn);
+        (sample.guard ? el.demoSamples : el.sampleButtons).appendChild(btn);
       });
     }
 
@@ -1803,6 +1981,23 @@
     function enhanceFlowchartSvg(containerEl, meta) {
       const svg = containerEl.querySelector("svg");
       if (!svg) return;
+      const labelsByEdge = new Map(
+        Array.from(svg.querySelectorAll("g.edgeLabel [data-id]"), (label) => [
+          label.dataset.id, label.textContent.trim()
+        ])
+      );
+      for (const edge of svg.querySelectorAll("path.flowchart-link")) {
+        const label = labelsByEdge.get(edge.dataset.id);
+        const startsAt = edge.getPointAtLength(0);
+        const endsAt = edge.getPointAtLength(edge.getTotalLength());
+        if (meta?.topDown && endsAt.y < startsAt.y - 16) {
+          edge.dataset.guide = "return";
+        } else if (label && label !== "继续" && label !== "满足") {
+          edge.dataset.guide = "branch";
+        } else {
+          edge.dataset.guide = "main";
+        }
+      }
       svg.querySelectorAll(".node rect").forEach((rect) => {
         rect.setAttribute("rx", "8");
         rect.setAttribute("ry", "8");
@@ -1830,8 +2025,22 @@
         const matchesId = (idSet) =>
           idSet && Array.from(idSet).some((id) => nodeDomId.includes(`-${id}-`) || nodeDomId.endsWith(`-${id}`));
 
-        if (matchesId(meta && meta.thinkingIds) || text.includes("思考空")) {
+        const badge = node.querySelector(".flow-node-badge-blank")?.textContent || text;
+        const blankMatch = badge.match(/^\[?\s*(?:思考\s*)?空\s*(\d+)/);
+        if (blankMatch || matchesId(meta && meta.thinkingIds)) {
           node.classList.add("thinking-blank-node");
+          const blankId = Number(blankMatch?.[1]);
+          if (codeRowsByBlank.has(blankId)) {
+            node.setAttribute("role", "button");
+            node.setAttribute("tabindex", "0");
+            node.setAttribute("aria-label", text);
+            connectBlankControl(node, blankId, containerEl === el.modalCanvas);
+            node.addEventListener("keydown", (event) => {
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              selectPracticeBlank(blankId, containerEl === el.modalCanvas);
+            });
+          }
         } else if (matchesId(meta && meta.decisionIds)) {
           node.classList.add("decision-node");
         } else if (matchesId(meta && meta.terminalIds)) {
@@ -1884,7 +2093,7 @@
       let scrollTop = 0;
 
       viewportEl.addEventListener("mousedown", (e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || e.target.closest("[data-blank-target]")) return;
         dragging = true;
         viewportEl.classList.add("dragging");
         startX = e.clientX;
@@ -1913,34 +2122,93 @@
         applyFlowZoom(canvasEl, resetBtnEl, state, state.scale + delta);
       }, { passive: false });
 
-      viewportEl.addEventListener("dblclick", () => {
+      viewportEl.addEventListener("dblclick", (event) => {
+        if (event.target.closest("[data-blank-target]")) return;
         const target = Math.abs(state.scale - 1.0) < 0.05 ? 1.5 : 1.0;
         applyFlowZoom(canvasEl, resetBtnEl, state, target);
       });
     }
 
-    function renderFallbackSteps(steps) {
-      el.fallbackStepsList.innerHTML = "";
-      const list = Array.isArray(steps) && steps.length > 0
-        ? steps
-        : ["（当前结果未提供文字步骤，请参考左侧挖空骨架注释。）"];
+    function connectBlankControl(control, id, returnFromModal = false) {
+      control.dataset.blankTarget = id;
+      control.setAttribute("aria-pressed", String(id === activeBlankId));
+      control.setAttribute("aria-controls", [codeRowsByBlank.get(id).id, hintsByBlank.get(id)?.id].filter(Boolean).join(" "));
+      control.addEventListener("click", () => selectPracticeBlank(id, returnFromModal));
+    }
 
-      list.forEach((step) => {
+    function selectPracticeBlank(id, returnFromModal) {
+      const row = codeRowsByBlank.get(id);
+      if (!row) return;
+      const previousRow = codeRowsByBlank.get(activeBlankId);
+      previousRow?.classList.remove("is-current-blank");
+      previousRow?.removeAttribute("aria-current");
+      hintsByBlank.get(activeBlankId)?.classList.remove("is-current-blank");
+
+      activeBlankId = id;
+      row.classList.add("is-current-blank");
+      row.setAttribute("aria-current", "true");
+      const hint = hintsByBlank.get(id);
+      hint?.classList.add("is-current-blank");
+      el.blankHintJump.classList.toggle("hidden", !hint);
+      el.blankLinkStatus.textContent = `空 ${id} → 代码第 ${row.dataset.line} 行${hint ? " → 对应锦囊" : ""}`;
+
+      for (const container of [el.stateResult, el.modalCanvas]) {
+        for (const control of container.querySelectorAll("[data-blank-target]")) {
+          control.setAttribute("aria-pressed", String(Number(control.dataset.blankTarget) === id));
+        }
+      }
+      if (returnFromModal) {
+        closeFlowModal(false);
+        row.focus({ preventScroll: true });
+      }
+      (row.querySelector(".blank-slot-pill") || row).scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+
+    function renderFallbackSteps(steps) {
+      el.fallbackStepsList.replaceChildren();
+      const list = (Array.isArray(steps) ? steps : [])
+        .filter((step) => typeof step === "string")
+        .map((step) => step.trim().replace(/^\d{1,2}(?:\s*[.、)）]\s*|\s+(?=\[?(?:思考)?空))/, ""))
+        .filter(Boolean);
+      if (!list.length) {
+        const note = document.createElement("li");
+        note.textContent = "当前结果没有提供思考步骤，请查看骨架里的空位注释。";
+        el.fallbackStepsList.appendChild(note);
+        return;
+      }
+
+      list.forEach((step, index) => {
         const li = document.createElement("li");
-        const match = step.match(/^(\d+\.?\s*)?\[?(思考空\s*\d+|空\s*\d+)\]?[:：]?\s*(.*)$/);
+        li.className = "flow-step";
+        const number = document.createElement("span");
+        number.className = "flow-step-number num-tabular";
+        number.setAttribute("aria-hidden", "true");
+        number.textContent = index + 1;
+        li.appendChild(number);
+
+        const match = step.match(/^\[?((?:思考\s*)?空\s*(\d+))\]?[:：]?\s*(.*)$/);
         if (match) {
-          li.className = "px-3 py-2.5 rounded-md bg-[var(--blank-soft)] border border-[var(--blank-line)] text-fg1 flex items-start gap-2";
-          const prefix = (match[1] || "").trim();
-          const badge = match[2].replace(/\s+/g, " ");
+          const blankId = Number(match[2]);
+          const isLinked = codeRowsByBlank.has(blankId);
+          const entry = document.createElement(isLinked ? "button" : "div");
+          entry.className = "px-3 py-2.5 rounded-md bg-[var(--blank-soft)] border border-[var(--blank-line)] text-fg1 flex items-start gap-2";
+          if (isLinked) {
+            entry.type = "button";
+            entry.classList.add("blank-step-button");
+            connectBlankControl(entry, blankId);
+          }
+          const badge = match[1].replace(/\s+/g, " ");
           const body = (match[3] || step).trim();
-          li.innerHTML = `
-            ${prefix ? `<span class="num-tabular text-xs text-fg4 mt-0.5 shrink-0">${escapeHtml(prefix)}</span>` : ""}
+          entry.innerHTML = `
             <span class="px-1.5 py-0.5 rounded-xs bg-[var(--blank-soft)] border border-[var(--blank-line)] text-blank text-xs font-mono shrink-0">${escapeHtml(badge)}</span>
-            <span class="text-sm text-fg1">${escapeHtml(body)}</span>
+            <span class="text-base text-fg1">${escapeHtml(body)}</span>
           `;
+          li.appendChild(entry);
         } else {
-          li.className = "px-3 py-2.5 rounded-md bg-elevated border border-line1 text-fg2 text-sm";
-          li.textContent = step;
+          const entry = document.createElement("p");
+          entry.className = "px-3 py-2.5 rounded-md bg-elevated border border-line1";
+          entry.textContent = step;
+          li.appendChild(entry);
         }
         el.fallbackStepsList.appendChild(li);
       });
@@ -1948,13 +2216,19 @@
 
     function syncFlowchartView() {
       const showSteps = isMermaidDegraded || isShowingSteps;
+      el.flowLegend.classList.toggle("hidden", showSteps);
       el.mermaidViewport.classList.toggle("hidden", showSteps);
       el.flowZoomTip.classList.toggle("hidden", showSteps);
       el.flowZoomControls.classList.toggle("hidden", showSteps);
       el.fallbackStepsBox.classList.toggle("hidden", !showSteps);
       el.mermaidDegradedBanner.classList.toggle("hidden", !isMermaidDegraded);
       el.toggleStepsBtn.classList.toggle("hidden", isMermaidDegraded);
-      el.toggleStepsBtn.textContent = isShowingSteps ? "切回导图" : "文字步骤";
+      el.toggleStepsBtn.textContent = isShowingSteps ? "完整导图" : "顺序指引";
+      if (activeBlankId === null) {
+        el.blankLinkStatus.textContent = showSteps
+          ? "按编号阅读。点「思考空」定位代码和锦囊。"
+          : "点导图中的「思考空」，定位代码和锦囊。";
+      }
     }
 
     async function renderFlowchartWithFallback(mermaidCode, fallbackSteps) {
@@ -1962,9 +2236,16 @@
       isShowingSteps = false;
       isMermaidDegraded = false;
       latestMermaidSvg = "";
+      latestFlowMeta = null;
       el.mermaidRenderBox.innerHTML = "";
+      syncFlowchartView();
 
-      const code = (mermaidCode || "").trim();
+      let code = (mermaidCode || "").trim();
+      const fenced = code.match(/^```(?:mermaid)?\s*\n([\s\S]*?)\n```$/i);
+      if (fenced) code = fenced[1].trim();
+      if (!code.includes("\n") && /^(?:flowchart|graph)[ \t]+(?:TD|TB|BT|LR|RL)[ \t]*\\(?:r\\)?n/i.test(code)) {
+        code = code.replace(/\\r\\n|\\n/g, "\n");
+      }
       if (!code || typeof mermaid === "undefined") {
         isMermaidDegraded = true;
         syncFlowchartView();
@@ -1972,19 +2253,18 @@
       }
 
       const renderId = `c-scaffold-flow-${++mermaidRenderSeq}`;
+      const topDown = /^(?:flowchart|graph)\s+(?:TD|TB)\b/i.test(code);
       try {
         const prepared = buildLinearFlowchartSource(code);
         let svgOutput = "";
         try {
-          const parseOk = await mermaid.parse(prepared.code);
-          if (parseOk === false) throw new Error("Prepared Mermaid parse failed");
           svgOutput = (await mermaid.render(renderId, prepared.code)).svg;
-          latestFlowMeta = prepared;
-        } catch {
-          const parseRaw = await mermaid.parse(code);
-          if (parseRaw === false) throw new Error("Raw Mermaid parse returned false");
+          latestFlowMeta = { ...prepared, topDown };
+        } catch (error) {
+          if (prepared.code === code) throw error;
+          document.getElementById(`d${renderId}`)?.remove();
           svgOutput = (await mermaid.render(`${renderId}-raw`, code)).svg;
-          latestFlowMeta = null;
+          latestFlowMeta = { topDown };
         }
 
         latestMermaidSvg = svgOutput;
@@ -1993,15 +2273,18 @@
 
         const svgEl = el.mermaidRenderBox.querySelector("svg");
         const natural = measureSvgNaturalSize(svgEl, 360, 460);
-        const viewportW = Math.max(280, el.mermaidViewport.clientWidth - 32);
+        const viewportW = Math.max(1, el.mermaidViewport.clientWidth - 32);
         const viewportH = Math.max(400, el.mermaidViewport.clientHeight - 40);
         inlineFlow.baseWidth = computeFitWidth(natural, viewportW, viewportH, 0.88);
         applyFlowZoom(el.mermaidRenderBox, el.zoomResetBtn, inlineFlow, 1.0);
+        el.mermaidViewport.scrollTo(0, 0);
         isMermaidDegraded = false;
       } catch (err) {
-        console.warn("Mermaid 渲染失败，自动降级为启发式文字步骤:", err);
-        const orphan = document.getElementById(`d${renderId}`) || document.getElementById(renderId);
-        if (orphan) orphan.remove();
+        console.warn("Mermaid 渲染失败，已显示顺序指引:", err);
+        for (const id of [renderId, `${renderId}-raw`]) {
+          document.getElementById(`d${id}`)?.remove();
+        }
+        latestMermaidSvg = "";
         el.mermaidRenderBox.innerHTML = "";
         isMermaidDegraded = true;
       }
@@ -2016,15 +2299,18 @@
       enhanceFlowchartSvg(el.modalCanvas, latestFlowMeta);
       const svgEl = el.modalCanvas.querySelector("svg");
       const natural = measureSvgNaturalSize(svgEl, 480, 560);
-      const viewportW = Math.max(480, el.modalViewport.clientWidth - 64);
+      const viewportW = Math.max(1, el.modalViewport.clientWidth - 32);
       const viewportH = Math.max(460, el.modalViewport.clientHeight - 56);
       modalFlow.baseWidth = computeFitWidth(natural, viewportW, viewportH, 0.95);
       applyFlowZoom(el.modalCanvas, el.modalZoomResetBtn, modalFlow, 1.0);
+      el.flowModalCloseBtn.focus();
     }
 
-    function closeFlowModal() {
+    function closeFlowModal(restoreFocus = true) {
       el.flowModal.classList.add("hidden");
       document.body.style.overflow = "";
+      el.modalCanvas.replaceChildren();
+      if (restoreFocus) el.flowExpandBtn.focus();
     }
 
     // =========================================================================
@@ -2033,6 +2319,7 @@
     function renderCodeSkeleton(code) {
       rawSkeletonCode = (code || "").replace(/\r\n/g, "\n");
       el.skeletonCodeTbody.innerHTML = "";
+      codeRowsByBlank.clear();
 
       const lines = rawSkeletonCode.split("\n");
       if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
@@ -2044,13 +2331,24 @@
             highlighted = hljs.highlight(rawLine, { language: "c", ignoreIllegals: true }).value;
           } catch {}
         }
-        highlighted = highlighted.replace(/_{4,}/g, '<span class="blank-slot-pill">______</span>');
+        highlighted = highlighted
+          .replace(/(\[\s*空\s*\d+[^\]]*\])/g, '<span class="blank-marker">$1</span>')
+          .replace(/_{4,}/g, '<span class="blank-slot-pill">$&</span>');
 
         const tr = document.createElement("tr");
-        if (rawLine.includes("[空") || /_{4,}/.test(rawLine)) {
+        const blankIds = Array.from(rawLine.matchAll(/\[\s*空\s*(\d+)\b/g), (match) => Number(match[1]));
+        if (blankIds.length || /_{4,}/.test(rawLine)) {
           tr.className = "has-blank";
         }
         const lineNo = String(idx + 1).padStart(2, "0");
+        if (blankIds.length) {
+          tr.id = `skeleton-line-${idx + 1}`;
+          tr.dataset.line = idx + 1;
+          tr.tabIndex = -1;
+          for (const id of blankIds) {
+            if (!codeRowsByBlank.has(id)) codeRowsByBlank.set(id, tr);
+          }
+        }
         tr.innerHTML = `<td class="ln">${lineNo}</td><td class="lc hljs">${highlighted || " "}</td>`;
         el.skeletonCodeTbody.appendChild(tr);
       });
@@ -2058,6 +2356,7 @@
 
     function renderBlanksAccordion(blanks) {
       el.blanksContainer.innerHTML = "";
+      hintsByBlank.clear();
       const items = Array.isArray(blanks) ? blanks : [];
       if (items.length === 0) {
         el.blanksContainer.innerHTML = '<p class="text-xs text-fg3 px-1">暂无对应锦囊提示。</p>';
@@ -2065,8 +2364,10 @@
       }
 
       items.forEach((blank, idx) => {
-        const blankId = blank.id ?? idx + 1;
+        const blankId = Number(blank.id ?? idx + 1);
         const details = document.createElement("details");
+        details.id = `scaffold-hint-${idx + 1}`;
+        hintsByBlank.set(blankId, details);
         details.className = "group rounded-md border border-line1 hover:border-line2 open:border-line2 bg-elevated overflow-hidden transition-colors duration-120";
 
         const summary = document.createElement("summary");
@@ -2074,7 +2375,7 @@
         summary.innerHTML = `
           <div class="flex items-center gap-2">
             <span class="px-1.5 py-0.5 rounded-xs bg-[var(--blank-soft)] border border-[var(--blank-line)] text-blank text-xs font-mono num-tabular">空 ${escapeHtml(blankId)}</span>
-            <span class="text-sm font-normal text-fg2 group-open:text-fg1">思考引导</span>
+            <span class="text-sm font-semibold text-fg2 group-open:text-fg1">思考引导</span>
           </div>
           <svg class="w-3.5 h-3.5 text-fg4 transition-transform duration-150 group-open:rotate-180" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
@@ -2082,8 +2383,8 @@
         `;
 
         const body = document.createElement("div");
-        body.className = "hint-body px-3 py-3 text-sm text-fg2 bg-inset border-t border-line1";
-        body.textContent = blank.hint || "请结合右侧启发导图，思考该处的数据流向与边界条件。";
+        body.className = "hint-body px-3 py-3 text-base text-fg2 bg-inset border-t border-line1";
+        body.textContent = blank.hint || "请结合导图，思考该处的数据流向与边界条件。";
 
         details.appendChild(summary);
         details.appendChild(body);
@@ -2092,6 +2393,9 @@
     }
 
     async function renderScaffoldResult(data, chapter, providerUsed, modelUsed, elapsedSec) {
+      activeBlankId = null;
+      el.blankLinkStatus.textContent = "点导图中的「思考空」，定位代码和锦囊。";
+      el.blankHintJump.classList.add("hidden");
       el.metaChapter.textContent = chapter;
       const blankCount = (data.skeleton_code || "").split("[空").length - 1;
       el.metaBlanks.textContent = `挖空 ${blankCount} 处`;
@@ -2100,12 +2404,12 @@
       const providerLabelMap = {
         primary: activePrimaryLabel || (modelUsed ? `primary · ${modelUsed}` : "primary"),
         backup: modelUsed ? `backup · ${modelUsed}` : "backup (failover)",
-        mock: "mock · offline",
+        mock: "离线样题",
         "safety-guard": "safety-guard"
       };
       el.metaProvider.textContent = providerLabelMap[providerUsed] || providerUsed || "";
 
-      // 核心变量卡片（变量名与类型保留等宽，用途说明用 13px 清晰中文）
+      // 变量说明紧贴骨架区，方便对照代码阅读。
       el.variablesGrid.innerHTML = "";
       const vars = Array.isArray(data.variables) ? data.variables : [];
       if (vars.length === 0) {
@@ -2113,11 +2417,11 @@
       } else {
         vars.forEach((v) => {
           const card = document.createElement("div");
-          card.className = "rounded-md border border-line1 hover:border-line2 bg-elevated p-3 space-y-1 transition-colors duration-120";
+          card.className = "min-w-0 rounded-sm bg-elevated p-2 break-words";
           card.innerHTML = `
-            <div class="flex items-center justify-between gap-2">
-              <code class="text-sm font-medium text-fg1 truncate">${escapeHtml(v.name)}</code>
-              <code class="text-2xs px-1.5 py-0.5 rounded-xs bg-white/[0.05] text-fg3 shrink-0">${escapeHtml(v.type)}</code>
+            <div class="flex items-baseline flex-wrap gap-x-2">
+              <code class="text-base font-medium text-fg1">${escapeHtml(v.name)}</code>
+              <code class="text-xs text-fg3">${escapeHtml(v.type)}</code>
             </div>
             <p class="text-sm text-fg3">${escapeHtml(v.purpose)}</p>
           `;
@@ -2158,6 +2462,7 @@
     }
 
     async function handleSubmit() {
+      const chapter = selectedChapter;
       const problem = el.problemInput.value.trim();
 
       if (!problem) {
@@ -2181,7 +2486,7 @@
         const resp = await fetch("/api/scaffold", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ chapter: selectedChapter, problem })
+          body: JSON.stringify({ chapter, problem })
         });
 
         const elapsedSec = (performance.now() - startedAt) / 1000;
@@ -2222,7 +2527,7 @@
           return;
         }
 
-        await renderScaffoldResult(data, selectedChapter, providerUsed, modelUsed, elapsedSec);
+        await renderScaffoldResult(data, chapter, providerUsed, modelUsed, elapsedSec);
       } catch {
         showNoticeCard({
           kind: "error",
@@ -2586,7 +2891,7 @@
     el.modalZoomOutBtn.addEventListener("click", () => applyFlowZoom(el.modalCanvas, el.modalZoomResetBtn, modalFlow, modalFlow.scale - modalFlow.step));
     el.modalZoomInBtn.addEventListener("click", () => applyFlowZoom(el.modalCanvas, el.modalZoomResetBtn, modalFlow, modalFlow.scale + modalFlow.step));
     el.modalZoomResetBtn.addEventListener("click", () => applyFlowZoom(el.modalCanvas, el.modalZoomResetBtn, modalFlow, 1.0));
-    el.flowModalCloseBtn.addEventListener("click", closeFlowModal);
+    el.flowModalCloseBtn.addEventListener("click", () => closeFlowModal());
     el.flowModal.addEventListener("click", (e) => {
       if (e.target === el.flowModal) closeFlowModal();
     });
@@ -2601,6 +2906,13 @@
 
     bindDragPanAndWheelZoom(el.mermaidViewport, el.mermaidRenderBox, el.zoomResetBtn, inlineFlow);
     bindDragPanAndWheelZoom(el.modalViewport, el.modalCanvas, el.modalZoomResetBtn, modalFlow);
+
+    el.blankHintJump.addEventListener("click", () => {
+      const hint = hintsByBlank.get(activeBlankId);
+      if (!hint) return;
+      hint.open = true;
+      hint.querySelector("summary").focus();
+    });
 
     el.copyCodeBtn.addEventListener("click", async () => {
       if (!rawSkeletonCode) return;

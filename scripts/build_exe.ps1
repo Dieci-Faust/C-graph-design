@@ -37,6 +37,8 @@ try {
         --add-data "skills;skills" `
         --add-data "assets\app_icon.ico;assets" `
         --add-data "assets\app_icon.png;assets" `
+        --add-data "assets\mermaid.min.js;assets" `
+        --add-data "assets\mermaid.LICENSE.txt;assets" `
         --hidden-import "uvicorn.logging" `
         --hidden-import "uvicorn.loops.auto" `
         --hidden-import "uvicorn.protocols.http.auto" `

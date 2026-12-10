@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # C语起手式（C-Scaffold）Release 一键构建与校验脚本
 # 用法（PowerShell）：
-#   .\scripts\package_release.ps1 -Version "v0.5.0"
+#   .\scripts\package_release.ps1 -Version "v0.6.0"
 # 产出（位于 dist\release-<Version>\）：
 #   1. C-Scaffold-<Version>-windows-x64.zip  (便携完整包：含 C语起手式.exe、skills/、.env.example、README、LICENSE)
 #   2. C-Scaffold-<Version>-windows-x64.exe  (单文件绿色版，纯 ASCII 文件名适配 GitHub Releases)
@@ -10,7 +10,7 @@
 # ============================================================================
 
 param(
-    [string]$Version = "v0.5.0",
+    [string]$Version = "v0.6.0",
     [switch]$SkipBuild
 )
 
@@ -53,7 +53,7 @@ if (-not (Test-Path $BuiltExe)) { throw "未找到构建产物：$BuiltExe" }
 # Step 3: 在隔离临时目录冒烟验证独立 .exe（无外部 frontend/ 与 skills/）
 Write-Host "`n[3/5] 隔离目录冒烟验证独立 .exe（验证内置资源完整性）..." -ForegroundColor Cyan
 $SmokeDir = Join-Path ([System.IO.Path]::GetTempPath()) ("c-scaffold-smoke-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
-New-Item -ItemType Directory -Force -Path $SmokeDir | Out-Null
+New-Item -ItemType Directory -Path $SmokeDir | Out-Null
 $SmokeExe = Join-Path $SmokeDir "C语起手式.exe"
 Copy-Item -Force $BuiltExe $SmokeExe
 
@@ -84,6 +84,10 @@ if not ready:
 with opener.open(f"{base}/", timeout=3) as resp:
     html = resp.read().decode("utf-8")
     assert resp.status == 200 and "font-synthesis" in html and "api-config-btn" in html and "C语起手式" in html, "Bundled frontend check failed"
+    assert "/assets/mermaid.min.js" in html, "Frontend must use the bundled diagram library"
+
+with opener.open(f"{base}/assets/mermaid.min.js", timeout=5) as resp:
+    assert resp.status == 200 and resp.headers.get_content_type() == "text/javascript" and bool(resp.read(1)), "Bundled Mermaid library missing"
 
 with opener.open(f"{base}/api/config", timeout=3) as resp:
     cfg = json.loads(resp.read().decode("utf-8"))
@@ -122,13 +126,17 @@ try {
     }
     Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $SmokeExe } | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500
-    Remove-Item -Recurse -Force $SmokeDir -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $SmokeExe, $SmokePy -Force -ErrorAction SilentlyContinue
+    if (-not (Get-ChildItem -LiteralPath $SmokeDir -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $SmokeDir -ErrorAction SilentlyContinue
+    }
 }
 
 # Step 4: 组装 Release 交付目录与 UTF-8 便携压缩包（绝不含 .env）
 Write-Host "`n[4/5] 组装 Release 交付产物（单文件版 + 便携 ZIP + SHA256）..." -ForegroundColor Cyan
-$ReleaseDir = Join-Path $RootDir "dist\release-$Version"
-if (Test-Path $ReleaseDir) { Remove-Item -Recurse -Force $ReleaseDir }
+$DistDir = Join-Path $RootDir "dist"
+$ReleaseDir = [System.IO.Path]::GetFullPath((Join-Path $DistDir "release-$Version"))
+if ([System.IO.Path]::GetDirectoryName($ReleaseDir) -ne $DistDir) { throw "发行目录必须位于 dist 下。" }
 New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
 $StandaloneExeName = "C-Scaffold-$Version-windows-x64.exe"
@@ -153,6 +161,7 @@ items = [
     (root / ".env.example", f"{folder}/.env.example"),
     (root / "README.md", f"{folder}/README.md"),
     (root / "LICENSE", f"{folder}/LICENSE"),
+    (root / "assets" / "mermaid.LICENSE.txt", f"{folder}/Mermaid-LICENSE.txt"),
     (root / "skills" / "SKILL.md", f"{folder}/skills/SKILL.md"),
     (root / "skills" / "syllabus_rules.md", f"{folder}/skills/syllabus_rules.md"),
     (root / "skills" / "examples.md", f"{folder}/skills/examples.md"),
@@ -194,23 +203,17 @@ $NotesTemplate = @'
 
 | 发行包 | 大小 | 适用场景 |
 | :--- | :---: | :--- |
-| **`__ZIP_NAME__`**（推荐） | __ZIP_MB__ MB | 解压后双击 `C语起手式.exe` 启动；内置 `.env.example` 与可热编辑的 `skills/*.md` 规则目录，方便接入自己的免费 Key 或调优提示词 |
-| **`__EXE_NAME__`** | __EXE_MB__ MB | 单文件免解压绿色版，双击即以**免 Key 免费公共通道**直接启动工作台（支持在界面内切换自有 Key 或离线演示模式） |
+| **`__ZIP_NAME__`**（推荐） | __ZIP_MB__ MB | 解压后双击 `C语起手式.exe` 启动。附带配置示例与可编辑的 `skills/` 规则目录。 |
+| **`__EXE_NAME__`** | __EXE_MB__ MB | 双击启动。可在「API 接入」中配置模型或开启离线演示。 |
 
-### 本版本核心特性
+### 本次更新
 
-- **开箱即用的免费 AI + 界面 API 接入口**：默认内置 **Pollinations 免 Key 免费公共通道**（双击即用，约 45 秒/次限频），并可在网页右上角点击 **「API 接入」** 一键切换至 **智谱 `glm-4-flash`（官方永久免费）**、**硅基流动 `Qwen/Qwen3-8B`**、**DeepSeek**、**本地 Ollama** 或自定义 OpenAI 兼容接口，支持实时连通测速与离线演示模式切换。
-- **四件套思维脚手架**：核心变量规划 + 启发式 Mermaid 逻辑导图 + C99 挖空骨架（仅挖 `3~5` 处核心逻辑 + 一键复制）+ 默认折叠的逐空思考锦囊。
-- **启发式导图与交互**：用 `[思考空X]` 卡片节点代替直接代码翻译，支持 `50%–250%` 缩放、滚轮缩放、拖拽平移、全屏查看，渲染异常自动降级为编号文字步骤。
-- **Linear 风格暗色工作台**：`Inter` + `MiSans` + `JetBrains Mono` 字体排版精修，内置右上角设置面板一键开关微毛玻璃动效。
-- **三重工程防线**：0-Token 前置拦截（空输入 / >500 字 / 非法章节）+ 严格章节红线与防套话拒答 + 后端二次防泄密校验 + 主/备 20s 自动容错切换。
-- **桌面启动器增强**：自动防多开复用已运行实例、8000–8020 端口自动避让、本地回环健康检查强制直连不受系统代理干扰。
+- **练习工作台**。加宽顶栏、章节区和题目输入区，界面按选章节、输入题目、生成骨架、逐空思考排列。区块标题采用楷体风格，代码保留等宽字体和语法配色。
+- **彩色导图**。紫色实线表示主路径，灰色实线表示其他分支，金色虚线表示返回前步。图例和分支文字帮助学生跟上阅读顺序。
+- **代码与锦囊联动**。点导图中的「思考空」，对应代码行和锦囊会高亮。锦囊由学生按需展开。
+- **内置导图组件**。Mermaid 随桌面应用提供。图语法有误时自动显示带连线的编号指引，代码定位仍可使用。
 
-### 高频使用切换自有免费 Key（推荐）
-
-1. 双击 `C语起手式.exe` 打开工作台后，点击右上角 **「API 接入」**。
-2. 选择 **智谱 BigModel（官方永久免费 `glm-4-flash`）** 或 **硅基流动（免费 `Qwen/Qwen3-8B`）**，粘贴免费注册领取的 API Key。
-3. 点击 **「测试连接」** → **「保存并生效」**，立即热切换且自动保存至本机 `.env`。
+打开「API 接入」后可测试模型连接、保存模型配置或启用离线演示。在线生成的可用性与额度取决于所选服务商。
 
 ### 文件校验（SHA-256）
 

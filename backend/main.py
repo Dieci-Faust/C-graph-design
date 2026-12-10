@@ -1,5 +1,5 @@
 """
-C语起手式（C-Scaffold）V0.5 后端服务
+C语起手式（C-Scaffold）后端服务
 单文件极简架构：动态加载 skills/*.md + 0-Token 前置拦截 + 主备双通道 15s 容错 + 二次防泄密校验 + 前端托管
 """
 
@@ -68,6 +68,7 @@ VALID_CHAPTERS: list[str] = [
 ]
 
 MAX_PROBLEM_LENGTH = 500
+APP_VERSION = "0.6.0"
 MIN_BLANK_COUNT = 2
 SKILL_FILES = ("SKILL.md", "syllabus_rules.md", "examples.md")
 PLACEHOLDER_KEYS = {"", "your_primary_api_key_here", "your_backup_api_key_here"}
@@ -571,7 +572,7 @@ def build_mock_response(chapter: str, problem: str) -> ScaffoldResponse:
 # ============================================================================
 # 7. FastAPI 应用与路由
 # ============================================================================
-app = FastAPI(title="C语起手式（C-Scaffold）V0.5", version="0.5.0")
+app = FastAPI(title="C语起手式（C-Scaffold）", version=APP_VERSION)
 
 
 @app.exception_handler(Exception)
@@ -594,7 +595,7 @@ async def serve_index() -> Any:
         return FileResponse(frontend_index)
     return JSONResponse(
         content={
-            "service": "C语起手式（C-Scaffold）V0.5",
+            "service": "C语起手式（C-Scaffold）",
             "status": "backend_ready",
             "message": "前端页面 frontend/index.html 尚未创建，可通过 /docs 调试后端接口。",
         }
@@ -617,6 +618,14 @@ async def serve_app_icon_png() -> Any:
     return JSONResponse(status_code=404, content={"error": "NOT_FOUND"})
 
 
+@app.get("/assets/mermaid.min.js", include_in_schema=False)
+async def serve_mermaid() -> Any:
+    library = resolve_resource("assets", "mermaid.min.js")
+    if library.is_file():
+        return FileResponse(library, media_type="text/javascript")
+    return JSONResponse(status_code=404, content={"error": "NOT_FOUND"})
+
+
 @app.get("/api/health")
 async def health_check() -> dict[str, Any]:
     providers = get_configured_providers()
@@ -626,7 +635,7 @@ async def health_check() -> dict[str, Any]:
     return {
         "service": "c-scaffold",
         "status": "ok",
-        "version": "0.5.0",
+        "version": APP_VERSION,
         "mock_mode": _is_mock_mode(),
         "timeout_seconds": _get_timeout_seconds(),
         "configured_providers": [p.name for p in providers],
@@ -944,6 +953,6 @@ async def syntax_check_v2_placeholder(_payload: SyntaxCheckRequest) -> JSONRespo
         content={
             "passed": False,
             "diagnostics": [],
-            "note": "该接口为 V2.0（在线填空 + 本地 gcc -fsyntax-only 语法体检）预留，V0.5 暂不执行编译命令。",
+            "note": "该接口为 V2.0（在线填空 + 本地 gcc -fsyntax-only 语法体检）预留，当前版本暂不执行编译命令。",
         },
     )
