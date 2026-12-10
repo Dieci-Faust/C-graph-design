@@ -16,6 +16,9 @@
 .gitattributes text eol=lf
 .env.example text eol=lf
 
+# Preserve the upstream Mermaid bundle byte for byte.
+assets/mermaid.min.js -text -diff
+
 # Binary assets
 *.png binary
 *.ico binary
