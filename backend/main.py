@@ -9,6 +9,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -21,6 +23,16 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field, ValidationError
+
+from backend.practice_cases import PRACTICE_CASES
+from backend.syllabus import (
+    CHAPTER_DEFINITIONS,
+    FUNCTION_CHAPTERS,
+    TEXTBOOK_TITLE,
+    VALID_CHAPTERS,
+    resolve_selected_topics,
+)
+from backend.textbook_exercises import pick_textbook_transfer_exercise
 
 # ============================================================================
 # 1. 基础路径与环境配置（兼容源码运行与 PyInstaller .exe 打包运行）
@@ -58,14 +70,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 logger = logging.getLogger("c-scaffold")
-
-VALID_CHAPTERS: list[str] = [
-    "顺序与分支",
-    "循环",
-    "数组与字符串",
-    "函数",
-    "指针与结构体",
-]
 
 MAX_PROBLEM_LENGTH = 500
 APP_VERSION = "0.6.0"
@@ -293,6 +297,19 @@ def _persist_env_updates(updates: dict[str, str]) -> Path:
     return env_path
 
 
+def _is_free_public_channel() -> bool:
+    """判断当前是否为免 Key 免费公共通道（Pollinations）。"""
+    _k, p_url, _m = _get_effective_primary()
+    return _infer_preset(p_url) == "pollinations"
+
+
+def _get_default_transfer_mode() -> str:
+    """免费公共通道或离线演示优先推荐课本习题；其他已配置模型优先默认 AI 出题。"""
+    if _is_mock_mode() or _is_free_public_channel():
+        return "textbook"
+    return "ai"
+
+
 def _build_sanitized_config() -> dict[str, Any]:
     api_key, base_url, model = _get_effective_primary()
     preset = _infer_preset(base_url)
@@ -309,6 +326,8 @@ def _build_sanitized_config() -> dict[str, Any]:
         "api_key_masked": _mask_api_key(api_key, base_url),
         "provider_label": _provider_display_label(base_url, model),
         "mock_mode": _is_mock_mode(),
+        "is_free_public_channel": preset == "pollinations",
+        "default_transfer_mode": _get_default_transfer_mode(),
         "timeout_seconds": _get_timeout_seconds(),
         "backup_configured": backup_configured,
         "presets": PROVIDER_PRESETS,
@@ -320,6 +339,7 @@ def _build_sanitized_config() -> dict[str, Any]:
 # ============================================================================
 class ScaffoldRequest(BaseModel):
     chapter: str = ""
+    selected_topics: list[str] | None = None
     problem: str = ""
 
 
@@ -371,6 +391,55 @@ class ConfigTestRequest(BaseModel):
     api_key: str | None = None
 
 
+class CheckRequest(BaseModel):
+    chapter: str = ""
+    selected_topics: list[str] | None = None
+    problem: str = ""
+    skeleton_code: str = ""
+    answers: dict[str, str] = Field(default_factory=dict)
+
+
+class CheckBlankFeedback(BaseModel):
+    id: int
+    status: str = "retry"  # "pass" | "warn" | "retry"
+    feedback: str = ""
+    counterexample: str = ""
+
+
+class CheckResponse(BaseModel):
+    all_passed: bool
+    summary: str = ""
+    items: list[CheckBlankFeedback] = Field(default_factory=list)
+    filled_code: str = ""
+    check_source: str = "local"
+    compiler_checked: bool = False
+    compiler_name: str = ""
+    compiler_diagnostics: list[str] = Field(default_factory=list)
+    model_advisory: str = ""
+
+
+class TransferRequest(BaseModel):
+    chapter: str = ""
+    selected_topics: list[str] | None = None
+    problem: str = ""
+    mode: str = "auto"  # "auto" | "textbook" | "ai"
+    exclude_ids: list[str] = Field(default_factory=list)
+    previous_titles: list[str] = Field(default_factory=list)
+
+
+class TransferResponse(BaseModel):
+    exercise_id: str = ""
+    source_mode: str  # "textbook" | "ai"
+    source_label: str = ""
+    title: str
+    chapter: str
+    topics: list[str] = Field(default_factory=list)
+    problem: str
+    shared_skill: str = ""
+    variation_point: str = ""
+    model_advisory: str = ""
+
+
 # ============================================================================
 # 3. 核心大脑解耦：每次请求动态读取拼接 skills/*.md（队友修改免重启）
 # ============================================================================
@@ -398,16 +467,342 @@ class LeakageInterceptError(Exception):
     """模型输出未满足最低挖空要求，疑似泄露完整源码。"""
 
 
+class ScaffoldQualityError(Exception):
+    """模型输出的脚手架未通过硬质量校验（如字符串内挖空、挖掉 return 0、缺函数体、锦囊不对齐）。"""
+
+
 def _strip_code_fence(text: str) -> str:
     cleaned = text.strip()
     fence_match = re.match(r"^```(?:json|mermaid)?\s*\n(.*?)\n```$", cleaned, flags=re.DOTALL | re.IGNORECASE)
     return fence_match.group(1).strip() if fence_match else cleaned
 
 
-def parse_and_validate_response(raw_text: str) -> ScaffoldResponse:
-    """解析模型返回 JSON，并执行二次防泄密校验。"""
+def _extract_json_payload(raw_text: str) -> Any:
+    """稳健提取模型返回的 JSON 对象，兼容前后附带说明文字或 Markdown 围栏的情况。"""
     cleaned = _strip_code_fence(raw_text)
-    data: Any = json.loads(cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
+
+    # 若模型在 ```json ... ``` 前后夹带了说明文字，提取围栏内部再试
+    fenced = re.search(r"```(?:json)?\s*\n(\{[\s\S]*?\})\s*\n```", raw_text, flags=re.IGNORECASE)
+    if fenced:
+        try:
+            return json.loads(fenced.group(1).strip())
+        except json.JSONDecodeError:
+            pass
+
+    # 回退：按 JSON 字符串感知规则提取最外层 {...}
+    start = raw_text.find("{")
+    if start != -1:
+        depth = 0
+        in_str = False
+        escaped = False
+        for idx in range(start, len(raw_text)):
+            ch = raw_text[idx]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return json.loads(raw_text[start : idx + 1])
+
+    # 仍失败时重新抛出标准 JSONDecodeError
+    return json.loads(cleaned)
+
+
+def _has_blank_inside_string_literal(code: str) -> bool:
+    """词法扫描 C 代码，检测 `[空` 或 `______` 是否被错误写进了双引号字符串字面量内部。"""
+    i = 0
+    n = len(code)
+    in_block_comment = False
+    in_line_comment = False
+    in_char = False
+    in_string = False
+    escaped = False
+    str_buf: list[str] = []
+
+    while i < n:
+        ch = code[i]
+        nxt = code[i + 1] if i + 1 < n else ""
+
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+
+        if in_char:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == "'":
+                in_char = False
+            i += 1
+            continue
+
+        if in_string:
+            if escaped:
+                str_buf.append(ch)
+                escaped = False
+            elif ch == "\\":
+                str_buf.append(ch)
+                escaped = True
+            elif ch == '"':
+                literal = "".join(str_buf)
+                if "[空" in literal or "____" in literal:
+                    return True
+                str_buf.clear()
+                in_string = False
+            else:
+                str_buf.append(ch)
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "'":
+            in_char = True
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            str_buf.clear()
+            i += 1
+            continue
+        i += 1
+
+    return False
+
+
+def _strip_c_comments_and_strings(code: str) -> str:
+    """剥离 C 注释和字符串/字符字面量内容，便于做可靠的语法结构与黑名单检查。"""
+    out: list[str] = []
+    i = 0
+    n = len(code)
+    in_block = False
+    in_line = False
+    in_str = False
+    in_char = False
+    escaped = False
+
+    while i < n:
+        ch = code[i]
+        nxt = code[i + 1] if i + 1 < n else ""
+
+        if in_block:
+            if ch == "*" and nxt == "/":
+                in_block = False
+                out.append("  ")
+                i += 2
+                continue
+            out.append("\n" if ch == "\n" else " ")
+            i += 1
+            continue
+
+        if in_line:
+            if ch == "\n":
+                in_line = False
+                out.append("\n")
+            else:
+                out.append(" ")
+            i += 1
+            continue
+
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+                out.append('"')
+            i += 1
+            continue
+
+        if in_char:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == "'":
+                in_char = False
+                out.append("'")
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "*":
+            in_block = True
+            out.append("  ")
+            i += 2
+            continue
+        if ch == "/" and nxt == "/":
+            in_line = True
+            out.append("  ")
+            i += 2
+            continue
+        if ch == '"':
+            in_str = True
+            out.append('"')
+            i += 1
+            continue
+        if ch == "'":
+            in_char = True
+            out.append("'")
+            i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def _has_top_level_standalone_blank(code: str) -> bool:
+    """检测文件顶层（花括号深度 0）是否存在把整行函数定义或声明压成一个空位的情况。"""
+    depth = 0
+    standalone_re = re.compile(r"^\s*/\*\s*\[空\s*\d+[^\]]*\]\s*\*/\s*_{4,}\s*;?\s*$")
+    for raw_line in code.splitlines():
+        if depth == 0 and standalone_re.match(raw_line):
+            return True
+        stripped = _strip_c_comments_and_strings(raw_line)
+        depth += stripped.count("{") - stripped.count("}")
+        if depth < 0:
+            depth = 0
+    return False
+
+
+def _count_custom_function_definitions(stripped_code: str) -> int:
+    """统计除 main 之外的自定义函数定义（带 `{` 函数体）数量。"""
+    control_keywords = {"if", "for", "while", "switch", "else", "do"}
+    pattern = re.compile(
+        r"(?:^|\n)\s*(?:static\s+|inline\s+|const\s+|unsigned\s+|signed\s+|long\s+|short\s+|struct\s+\w+\s+)*"
+        r"[A-Za-z_]\w*(?:\s*\*+)?\s+([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{"
+    )
+    custom_funcs: set[str] = set()
+    for match in pattern.finditer(stripped_code):
+        fname = match.group(1)
+        if fname != "main" and fname not in control_keywords:
+            custom_funcs.add(fname)
+    return len(custom_funcs)
+
+
+def _validate_scaffold_quality(result: ScaffoldResponse, chapter: str = "") -> None:
+    """对非拒答脚手架执行硬质量校验，拦截实测高频失手场景。"""
+    code = result.skeleton_code
+
+    # 1. 严禁空位落入字符串字面量内部（如 printf("...: /* [空3] */ ______\n", x)）
+    if _has_blank_inside_string_literal(code):
+        raise ScaffoldQualityError(
+            "空位被写进了双引号字符串字面量内部（C 语言引号中的 /* */ 会被当成普通字符输出），请保留完整格式串并将空位挖在核心逻辑处。"
+        )
+
+    stripped = _strip_c_comments_and_strings(code)
+
+    # 2. 严禁混入 C++ 语法
+    if re.search(r"#\s*include\s*<\s*iostream\s*>", code, re.I) or re.search(
+        r"\b(?:std\s*::|using\s+namespace|cout|cin)\b", stripped
+    ):
+        raise ScaffoldQualityError("骨架代码混入了 C++ 语法，必须严格遵循 C99 标准。")
+
+    # 3. 检查每处空位是否踩中机械样板红线（return 0 / 纯提示语 printf）
+    found_blanks = re.findall(r"/\*\s*\[空\s*(\d+)\s*[:：]?\s*([^\]]*)\]\s*\*/", code)
+    if not found_blanks:
+        found_blanks = re.findall(r"\[空\s*(\d+)\s*[:：]?\s*([^\]]*)\]", code)
+
+    standalone_blank_re = re.compile(r"^\s*/\*\s*\[空\s*(\d+)\s*[:：]?\s*([^\]]*)\]\s*\*/\s*_{4,}\s*;?\s*$")
+    for raw_id, desc in found_blanks:
+        clean_desc = desc.strip()
+        if re.search(r"return\s*0|标准返回|主函数返回|程序.*返回语句|结束.*返回语句", clean_desc, re.I):
+            raise ScaffoldQualityError(
+                f"空 {raw_id} 挖掉了 main 函数的标准 return 0; 收尾样板，请保留 return 0; 并将空位留给核心逻辑。"
+            )
+
+    for raw_line in code.splitlines():
+        m_standalone = standalone_blank_re.match(raw_line)
+        if m_standalone:
+            raw_id, desc = m_standalone.group(1), m_standalone.group(2).strip()
+            if re.search(r"^(?:输出|打印).*(?:提示|消息|文案)", desc) and not re.search(
+                r"变量|结果|计算|公式|格式|值|表达式|数组|总和|平均|体积|素数|阶乘|乘方", desc
+            ):
+                raise ScaffoldQualityError(
+                    f"空 {raw_id} 挖掉了整条纯提示语输出语句，请保留 printf 提示文案并将空位留给判断或计算逻辑。"
+                )
+
+    # main 函数存在但缺失任何 return 语句且末尾放了空位
+    if re.search(r"\bint\s+main\s*\(", stripped) and not re.search(r"\breturn\b", stripped):
+        non_empty_lines = [ln.strip() for ln in code.splitlines() if ln.strip()]
+        tail_window = "\n".join(non_empty_lines[-3:])
+        if "[空" in tail_window:
+            raise ScaffoldQualityError("main 函数缺失 return 0; 收尾语句且末尾出现了空位，请保留 return 0;。")
+
+    # 4. 文件顶层整行函数压成一个空 / 函数章节缺失自定义函数体
+    if _has_top_level_standalone_blank(code):
+        raise ScaffoldQualityError(
+            "不能把文件顶层的整个函数定义或声明压成一个空位，请写出完整的函数框架（函数头与大括号函数体），只挖内部核心逻辑。"
+        )
+    if chapter in FUNCTION_CHAPTERS and re.search(r"\bint\s+main\s*\(", stripped):
+        if _count_custom_function_definitions(stripped) == 0:
+            raise ScaffoldQualityError(
+                f"「{chapter}」的骨架必须保留至少一个自定义函数的完整框架（函数头与函数体），不可只留声明或把函数体整个挖空。"
+            )
+
+    # 5. 严格校验空位编号连续性与锦囊 1:1 对齐（不再默默用万能套话掩盖缺漏或错位）
+    code_ids = [int(raw_id) for raw_id, _ in found_blanks]
+    expected_ids = list(range(1, len(code_ids) + 1))
+    if code_ids != expected_ids:
+        raise ScaffoldQualityError(
+            f"代码中的空位编号必须从 1 开始连续递增（当前检测到 {code_ids}，应为 {expected_ids}）。"
+        )
+
+    blank_map: dict[int, str] = {}
+    for item in result.blanks:
+        if item.id in blank_map:
+            raise ScaffoldQualityError(f"锦囊数组中出现重复编号 id={item.id}，每个空位应只对应 1 条锦囊。")
+        blank_map[item.id] = item.hint.strip()
+
+    if set(blank_map.keys()) != set(expected_ids):
+        raise ScaffoldQualityError(
+            f"锦囊编号与代码空位未对齐：代码含空位 {expected_ids}，锦囊仅含 {sorted(blank_map.keys())}，请逐一补齐并核对顺序。"
+        )
+
+    for bid in expected_ids:
+        hint = blank_map[bid]
+        if len(hint) < 6:
+            raise ScaffoldQualityError(f"空 {bid} 的锦囊内容过短或为空，请提供针对本题该空位的具体思考引导。")
+
+    result.blanks = [BlankItem(id=bid, hint=blank_map[bid]) for bid in expected_ids]
+
+
+def parse_and_validate_response(raw_text: str, *, chapter: str = "") -> ScaffoldResponse:
+    """解析模型返回 JSON，并执行二次防泄密校验与硬质量校验。"""
+    data: Any = _extract_json_payload(raw_text)
     result = ScaffoldResponse.model_validate(data)
 
     # 拒答态强清空，杜绝“嘴上拒答、字段泄码”
@@ -434,28 +829,8 @@ def parse_and_validate_response(raw_text: str) -> ScaffoldResponse:
     result.mermaid = _strip_code_fence(result.mermaid)
     result.reject_reason = ""
 
-    # 若轻量免费模型漏生成个别挖空的锦囊提示，按骨架中的 [空X: 思考方向] 自动补齐苏格拉底引导（绝不泄题）
-    found_blanks = re.findall(r"\[空\s*(\d+)\s*[:：]?\s*([^\]]*)\]", result.skeleton_code)
-    if found_blanks:
-        existing_map = {item.id: item for item in result.blanks}
-        normalized_blanks: list[BlankItem] = []
-        seen_ids: set[int] = set()
-        for raw_id, desc in found_blanks:
-            bid = int(raw_id)
-            if bid in seen_ids:
-                continue
-            seen_ids.add(bid)
-            if bid in existing_map and existing_map[bid].hint.strip():
-                normalized_blanks.append(existing_map[bid])
-            else:
-                topic = desc.strip() or "该处核心逻辑"
-                normalized_blanks.append(
-                    BlankItem(
-                        id=bid,
-                        hint=f"结合代码注释「{topic}」与右侧启发导图，思考这里需要用到哪些已规划变量以及边界条件。",
-                    )
-                )
-        result.blanks = sorted(normalized_blanks, key=lambda b: b.id)
+    # 硬质量校验：拦截引号内挖空、挖 return 0、挖纯提示 printf、缺函数体、锦囊缺失或编号不对齐
+    _validate_scaffold_quality(result, chapter=chapter)
 
     return result
 
@@ -469,6 +844,9 @@ async def call_single_provider(
     chapter: str,
     problem: str,
     timeout_seconds: float,
+    selected_topics: list[dict[str, str]] | None = None,
+    excluded_topics: list[dict[str, str]] | None = None,
+    repair_feedback: str = "",
 ) -> ScaffoldResponse:
     client = AsyncOpenAI(
         api_key=provider.api_key,
@@ -476,11 +854,26 @@ async def call_single_provider(
         timeout=timeout_seconds,
         max_retries=0,  # 关闭内部重试，确保超时后立刻切备通道
     )
+    topic_lines: list[str] = []
+    if selected_topics:
+        selected_text = "、".join(t["label"] for t in selected_topics)
+        topic_lines.append(f"【本章已勾选细则（允许使用）】：{selected_text}")
+    if excluded_topics:
+        excluded_text = "、".join(t["label"] for t in excluded_topics)
+        topic_lines.append(f"【本章未勾选细则（当前暂未学习，严禁使用）】：{excluded_text}")
+    topic_block = ("\n".join(topic_lines) + "\n") if topic_lines else ""
+
     user_message = (
-        f"【当前已学 C 语言章节】：{chapter}\n"
+        f"【当前已学 C 语言章节（何钦铭·颜晖 第4版）】：{chapter}\n"
+        f"{topic_block}"
         f"【学生输入的题目或中文思路】：\n{problem}\n\n"
         "请严格按照系统规则输出合法的纯 JSON 对象。"
     )
+    if repair_feedback:
+        user_message += (
+            f"\n\n【上一次输出未通过系统硬校验，原因】：{repair_feedback}\n"
+            "请修正上述问题后重新输出完整、合法的纯 JSON 对象（不要输出任何解释文字或 Markdown 围栏）。"
+        )
 
     completion = await client.chat.completions.create(
         model=provider.model,
@@ -494,7 +887,331 @@ async def call_single_provider(
     content = (completion.choices[0].message.content or "").strip()
     if not content:
         raise ValueError("模型返回内容为空")
-    return parse_and_validate_response(content)
+    return parse_and_validate_response(content, chapter=chapter)
+
+
+def load_check_transfer_prompt() -> str:
+    skills_dir = resolve_resource("skills")
+    parts: list[str] = []
+    for filename in ("check_and_transfer.md", "syllabus_rules.md"):
+        file_path = skills_dir / filename
+        if not file_path.is_file():
+            raise FileNotFoundError(f"缺少核心规则文件: {filename}")
+        parts.append(file_path.read_text(encoding="utf-8").strip())
+    return "\n\n---\n\n".join(parts)
+
+
+_BLANK_PLACEHOLDER_RE = re.compile(r"/\*\s*\[空\s*(\d+)\s*[:：]?\s*[^\]]*\]\s*\*/\s*_{4,}")
+
+
+def _extract_blank_ids_from_skeleton(skeleton_code: str) -> list[int]:
+    ids: list[int] = []
+    for m in _BLANK_PLACEHOLDER_RE.finditer(skeleton_code):
+        bid = int(m.group(1))
+        if bid not in ids:
+            ids.append(bid)
+    if not ids:
+        for raw_id in re.findall(r"\[空\s*(\d+)\b", skeleton_code):
+            bid = int(raw_id)
+            if bid not in ids:
+                ids.append(bid)
+    return sorted(ids)
+
+
+def _fill_skeleton_code(skeleton_code: str, answers: dict[int, str]) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        bid = int(match.group(1))
+        val = answers.get(bid, "").strip()
+        return val if val else match.group(0)
+
+    return _BLANK_PLACEHOLDER_RE.sub(_repl, skeleton_code)
+
+
+def _has_balanced_delimiters(expr: str) -> bool:
+    pairs = {")": "(", "]": "[", "}": "{"}
+    stack: list[str] = []
+    in_str = False
+    in_char = False
+    escaped = False
+    for ch in expr:
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if in_char:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == "'":
+                in_char = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "'":
+            in_char = True
+        elif ch in "([{":
+            stack.append(ch)
+        elif ch in ")]}":
+            if not stack or stack[-1] != pairs[ch]:
+                return False
+            stack.pop()
+    return not in_str and not in_char and not stack
+
+
+def _run_local_c_syntax_check(filled_code: str) -> tuple[bool, str, list[str]]:
+    """可选本地只读 C99 语法体检：自动探测 gcc/clang，仅执行 -fsyntax-only，不生成也不执行任何二进制。"""
+    compiler_name = ""
+    compiler_path = ""
+    for candidate in ("gcc", "clang"):
+        found = shutil.which(candidate)
+        if found:
+            compiler_name = candidate
+            compiler_path = found
+            break
+    if not compiler_path:
+        return False, "", []
+
+    try:
+        proc = subprocess.run(
+            [compiler_path, "-x", "c", "-std=c99", "-Wall", "-Wextra", "-fsyntax-only", "-"],
+            input=filled_code,
+            text=True,
+            capture_output=True,
+            timeout=5.0,
+            check=False,
+        )
+        raw_lines = [ln.strip() for ln in (proc.stderr or "").splitlines() if ln.strip()]
+        diagnostics = raw_lines[:8]
+        return True, compiler_name, diagnostics
+    except Exception as exc:
+        logger.warning("本地编译器语法体检跳过: %s", exc)
+        return False, "", []
+
+
+def _evaluate_rule_based_check(
+    check_rules: dict[int, dict[str, Any]],
+    blank_ids: list[int],
+    answers: dict[int, str],
+) -> tuple[bool, str, list[CheckBlankFeedback]]:
+    items: list[CheckBlankFeedback] = []
+    retry_ids: list[int] = []
+    warn_ids: list[int] = []
+    for bid in blank_ids:
+        ans = answers.get(bid, "").strip()
+        rule = check_rules.get(bid)
+        if not rule:
+            items.append(CheckBlankFeedback(id=bid, status="pass", feedback="已填写，语法格式完整。"))
+            continue
+        if any(re.search(pat, ans) for pat in rule.get("pass_patterns", [])):
+            items.append(CheckBlankFeedback(id=bid, status="pass", feedback="逻辑与边界把控准确！"))
+            continue
+        warned = False
+        for pat, msg in rule.get("warn_patterns", []):
+            if re.search(pat, ans):
+                warn_ids.append(bid)
+                items.append(
+                    CheckBlankFeedback(
+                        id=bid,
+                        status="retry",
+                        feedback=msg,
+                        counterexample=rule.get("counterexample", ""),
+                    )
+                )
+                retry_ids.append(bid)
+                warned = True
+                break
+        if not warned:
+            retry_ids.append(bid)
+            items.append(
+                CheckBlankFeedback(
+                    id=bid,
+                    status="retry",
+                    feedback=rule.get("retry_feedback", "再核对一下这一空涉及的变量和边界条件。"),
+                    counterexample=rule.get("counterexample", ""),
+                )
+            )
+
+    all_passed = len(retry_ids) == 0
+    if all_passed:
+        summary = f"全部 {len(blank_ids)} 处核心空位核查通过！可以进入下方「迁移变式挑战」巩固思路。"
+    else:
+        bad_str = "、".join(f"空 {i}" for i in retry_ids)
+        summary = f"检测到 {bad_str} 仍有改进空间，先按下方反例提示修改后再提交核查。"
+    return all_passed, summary, items
+
+
+def _evaluate_mock_check(blank_ids: list[int], answers: dict[int, str]) -> tuple[bool, str, list[CheckBlankFeedback]]:
+    mock_rules = {
+        1: {
+            "pass_patterns": [r"^i\s*<=\s*n$", r"^n\s*>=\s*i$", r"^i\s*<\s*n\s*\+\s*1$"],
+            "warn_patterns": [(r"^i\s*<\s*n$", "题目要求计算 1 到 n 之间（含 n），当 n 为偶数时 i < n 会漏掉边界 n。")],
+            "retry_feedback": "检查循环边界条件，思考 i 恰好等于 n 时是否仍需进入循环。",
+            "counterexample": "试试输入 n = 4：偶数 2 和 4 都应计入，总和应为 6。",
+        },
+        2: {
+            "pass_patterns": [r"^i\s*%\s*2\s*==\s*0$", r"^0\s*==\s*i\s*%\s*2$", r"^!\s*\(\s*i\s*%\s*2\s*\)$"],
+            "warn_patterns": [(r"i\s*%\s*2\s*=\s*0", "条件判断请使用双等号 ==，单等号 = 是赋值运算符。")],
+            "retry_feedback": "利用取余运算符 % 判断整数 i 能否被 2 整除。",
+            "counterexample": "代入 i = 3 与 i = 4 检验条件结果是否分别为假与真。",
+        },
+        3: {
+            "pass_patterns": [r"^sum\s*\+=\s*i$", r"^sum\s*=\s*sum\s*\+\s*i$", r"^sum\s*=\s*i\s*\+\s*sum$"],
+            "warn_patterns": [(r"^sum\s*=\s*i$", "直接赋值 sum = i 会覆盖之前的累加结果，而不是把 i 累加进去。")],
+            "retry_feedback": "思考如何把当前偶数 i 叠加到已有总和 sum 上并存回 sum。",
+            "counterexample": "输入 n = 4：i=2 后 sum=2，i=4 后 sum 应更新为 6 而不是 4。",
+        },
+    }
+    return _evaluate_rule_based_check(mock_rules, blank_ids, answers)
+
+
+async def call_provider_for_check(
+    provider: ProviderConfig,
+    system_prompt: str,
+    chapter: str,
+    selected_topics: list[dict[str, str]],
+    excluded_topics: list[dict[str, str]],
+    problem: str,
+    skeleton_code: str,
+    blank_ids: list[int],
+    answers: dict[int, str],
+    filled_code: str,
+    compiler_diagnostics: list[str],
+    timeout_seconds: float,
+) -> tuple[bool, str, list[CheckBlankFeedback]]:
+    client = AsyncOpenAI(
+        api_key=provider.api_key,
+        base_url=provider.base_url,
+        timeout=timeout_seconds,
+        max_retries=0,
+    )
+    ans_lines = "\n".join(f"- 空 {bid}: `{answers.get(bid, '').strip()}`" for bid in blank_ids)
+    diag_block = (
+        "\n【本地 C99 编译器只读诊断】：\n" + "\n".join(compiler_diagnostics)
+        if compiler_diagnostics
+        else ""
+    )
+    excluded_line = (
+        f"【本章未勾选细则（严禁使用）】：{'、'.join(t['label'] for t in excluded_topics)}\n"
+        if excluded_topics
+        else ""
+    )
+    user_message = (
+        "请执行【任务 A：苏格拉底式逐空核查（CHECK）】。\n"
+        f"【当前章节】：{chapter}\n"
+        f"【本章已勾选细则】：{'、'.join(t['label'] for t in selected_topics)}\n"
+        f"{excluded_line}"
+        f"【原题】：{problem}\n"
+        f"【原始挖空骨架】：\n{skeleton_code}\n"
+        f"【学生填写的各空答案】：\n{ans_lines}\n"
+        f"【回填后的完整代码】：\n{filled_code}\n"
+        f"{diag_block}\n"
+        f"请严格返回包含 all_passed、summary、items（覆盖空位 {blank_ids}）的纯 JSON 对象，绝不泄露标准答案代码。"
+    )
+    completion = await client.chat.completions.create(
+        model=provider.model,
+        temperature=0.1,
+        response_format={"type": "json_object"},
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ],
+    )
+    content = (completion.choices[0].message.content or "").strip()
+    if not content:
+        raise ValueError("核查模型返回为空")
+    data = _extract_json_payload(content)
+    raw_items = data.get("items") or []
+    by_id: dict[int, CheckBlankFeedback] = {}
+    for entry in raw_items:
+        item = CheckBlankFeedback.model_validate(entry)
+        if item.status not in {"pass", "warn", "retry"}:
+            item.status = "retry"
+        by_id[item.id] = item
+
+    normalized: list[CheckBlankFeedback] = []
+    for bid in blank_ids:
+        if bid in by_id:
+            normalized.append(by_id[bid])
+        else:
+            normalized.append(CheckBlankFeedback(id=bid, status="warn", feedback="模型未单独点评该空，建议结合导图再手算核对一次。"))
+
+    all_passed = all(it.status != "retry" for it in normalized)
+    summary = str(data.get("summary") or "").strip() or (
+        "全部空位逻辑核查通过！可以尝试下方的同构迁移题巩固思路。"
+        if all_passed
+        else "部分空位还有待完善，请结合下方反例线索修改后再试。"
+    )
+    return all_passed, summary, normalized
+
+
+async def call_provider_for_transfer(
+    provider: ProviderConfig,
+    system_prompt: str,
+    chapter: str,
+    selected_topics: list[dict[str, str]],
+    excluded_topics: list[dict[str, str]],
+    problem: str,
+    previous_titles: list[str],
+    timeout_seconds: float,
+) -> TransferResponse:
+    client = AsyncOpenAI(
+        api_key=provider.api_key,
+        base_url=provider.base_url,
+        timeout=timeout_seconds,
+        max_retries=0,
+    )
+    excluded_line = (
+        f"【本章未勾选细则（严禁依赖）】：{'、'.join(t['label'] for t in excluded_topics)}\n"
+        if excluded_topics
+        else ""
+    )
+    avoid_line = (
+        f"【请避开以下已出过的迁移题主题】：{'、'.join(previous_titles[-6:])}\n"
+        if previous_titles
+        else ""
+    )
+    user_message = (
+        "请执行【任务 B：延申学习法同构迁移出题（TRANSFER）】。\n"
+        f"【当前章节】：{chapter}\n"
+        f"【本章已勾选细则】：{'、'.join(t['label'] for t in selected_topics)}\n"
+        f"{excluded_line}"
+        f"【学生刚练完的原题】：{problem}\n"
+        f"{avoid_line}"
+        "请生成一道保持核心思维同构、但场景或边界略有变化的新 C99 练习题，严格返回纯 JSON 对象。"
+    )
+    completion = await client.chat.completions.create(
+        model=provider.model,
+        temperature=0.5,
+        response_format={"type": "json_object"},
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ],
+    )
+    content = (completion.choices[0].message.content or "").strip()
+    if not content:
+        raise ValueError("迁移出题模型返回为空")
+    data = _extract_json_payload(content)
+    title = str(data.get("title") or "").strip()
+    new_problem = str(data.get("problem") or "").strip()
+    if not title or not new_problem or len(new_problem) > MAX_PROBLEM_LENGTH:
+        raise ValueError("迁移题字段不完整或超出字数限制")
+    return TransferResponse(
+        exercise_id=f"ai-{int(time.time() * 1000)}",
+        source_mode="ai",
+        source_label=f"AI 迁移出题 · {provider.model}",
+        title=title,
+        chapter=chapter,
+        topics=[t["id"] for t in selected_topics],
+        problem=new_problem,
+        shared_skill=str(data.get("shared_skill") or "延续当前章节核心解题思维").strip(),
+        variation_point=str(data.get("variation_point") or "更换题目场景并调整关键边界条件").strip(),
+    )
 
 
 # ============================================================================
@@ -643,6 +1360,8 @@ async def health_check() -> dict[str, Any]:
         "primary_model": p_model,
         "primary_label": _provider_display_label(p_url, p_model),
         "primary_requires_key": not _is_keyless_url(p_url),
+        "is_free_public_channel": _infer_preset(p_url) == "pollinations",
+        "default_transfer_mode": _get_default_transfer_mode(),
         "skills_ready": skills_ready,
     }
 
@@ -793,7 +1512,25 @@ async def test_api_config(payload: ConfigTestRequest) -> JSONResponse:
 
 @app.get("/api/chapters")
 async def list_chapters() -> dict[str, Any]:
-    return {"chapters": VALID_CHAPTERS, "max_length": MAX_PROBLEM_LENGTH}
+    return {
+        "textbook": TEXTBOOK_TITLE,
+        "chapters": VALID_CHAPTERS,
+        "chapter_details": list(CHAPTER_DEFINITIONS),
+        "max_length": MAX_PROBLEM_LENGTH,
+    }
+
+
+@app.get("/api/practice-cases")
+async def list_practice_cases() -> list[dict[str, Any]]:
+    return [
+        {
+            "label": case["label"],
+            "chapter": case["chapter"],
+            "problem": case["problem"],
+            "required_topics": list(case.get("required_topics", [])),
+        }
+        for case in PRACTICE_CASES
+    ]
 
 
 @app.post("/api/scaffold", response_model=ScaffoldResponse)
@@ -807,7 +1544,27 @@ async def generate_scaffold(payload: ScaffoldRequest) -> JSONResponse:
             status_code=400,
             content={
                 "error": "INVALID_CHAPTER",
-                "message": f"请选择有效的已学 C 语言章节（可选：{' / '.join(VALID_CHAPTERS)}）。",
+                "message": f"请选择有效的《C语言程序设计（第4版）》章节（可选：{' / '.join(VALID_CHAPTERS)}）。",
+            },
+        )
+
+    try:
+        selected_topics, excluded_topics = resolve_selected_topics(chapter, payload.selected_topics)
+    except ValueError as exc:
+        err_key = str(exc)
+        if err_key == "EMPTY_TOPICS":
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": "EMPTY_TOPICS",
+                    "message": "请至少勾选当前章节的 1 项已学细则，再点击生成。",
+                },
+            )
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": "INVALID_TOPICS",
+                "message": "所选细则不属于当前章节，请刷新页面或重新勾选。",
             },
         )
 
@@ -828,6 +1585,21 @@ async def generate_scaffold(payload: ScaffoldRequest) -> JSONResponse:
                 "message": f"输入内容不能超过 {MAX_PROBLEM_LENGTH} 字（当前 {len(problem)} 字），请精简后再试。",
             },
         )
+
+    # 内置练习在联网和离线模式下共用同一份脚手架（需满足所需细则均已勾选）。
+    selected_topic_ids = {t["id"] for t in selected_topics}
+    for case in PRACTICE_CASES:
+        required_topics = set(case.get("required_topics", []))
+        if chapter == case["chapter"] and problem == case["problem"] and required_topics.issubset(selected_topic_ids):
+            result = ScaffoldResponse(
+                rejected=False,
+                variables=case["variables"],
+                mermaid=case["mermaid"],
+                fallback_steps=case["fallback_steps"],
+                skeleton_code=case["skeleton_code"],
+                blanks=[BlankItem(id=i, hint=hint) for i, hint in enumerate(case["hints"], 1)],
+            )
+            return JSONResponse(content=result.model_dump(), headers={"X-Provider-Used": "practice"})
 
     # ---------- 离线演示开关 ----------
     if _is_mock_mode():
@@ -865,41 +1637,88 @@ async def generate_scaffold(payload: ScaffoldRequest) -> JSONResponse:
     saw_leakage = False
     saw_rate_limit = False
     saw_auth_error = False
+    saw_timeout = False
+    saw_invalid_output = False
+    quality_error_detail = ""
     errors: list[str] = []
 
     for provider in providers:
-        try:
-            logger.info("尝试调用通道 [%s] (model=%s, timeout=%ss)", provider.name, provider.model, timeout_seconds)
-            result = await call_single_provider(
-                provider=provider,
-                system_prompt=system_prompt,
-                chapter=chapter,
-                problem=problem,
-                timeout_seconds=timeout_seconds,
-            )
-            return JSONResponse(
-                content=result.model_dump(),
-                headers={
-                    "X-Provider-Used": provider.name,
-                    "X-Model-Used": provider.model,
-                },
-            )
-        except LeakageInterceptError as exc:
-            saw_leakage = True
-            logger.warning("通道 [%s] 触发二次防泄密拦截: %s", provider.name, exc)
-            errors.append(f"{provider.name}: leakage_intercepted")
-        except (json.JSONDecodeError, ValidationError) as exc:
-            logger.warning("通道 [%s] JSON 契约解析失败，准备切换备通道: %s", provider.name, exc)
-            errors.append(f"{provider.name}: invalid_json")
-        except Exception as exc:
-            err_str = str(exc)
-            low = err_str.lower()
-            if "402" in err_str or "429" in err_str or "free_limit" in low or "rate limit" in low:
-                saw_rate_limit = True
-            elif "401" in err_str or "authentication" in low or "invalid api key" in low:
-                saw_auth_error = True
-            logger.warning("通道 [%s] 调用失败或超时，准备切换备通道: %s", provider.name, exc)
-            errors.append(f"{provider.name}: {type(exc).__name__}")
+        # 公共免费 Pollinations 通道存在 45s 频控，不做同通道二次重试以免撞 429；其他通道遇到格式/质量问题自动做 1 次定向纠错重试
+        max_attempts = 1 if _infer_preset(provider.base_url) == "pollinations" else 2
+        repair_feedback = ""
+
+        for attempt in range(1, max_attempts + 1):
+            try:
+                logger.info(
+                    "尝试调用通道 [%s] (model=%s, timeout=%ss, attempt=%d/%d)",
+                    provider.name,
+                    provider.model,
+                    timeout_seconds,
+                    attempt,
+                    max_attempts,
+                )
+                call_kwargs: dict[str, Any] = {
+                    "provider": provider,
+                    "system_prompt": system_prompt,
+                    "chapter": chapter,
+                    "problem": problem,
+                    "timeout_seconds": timeout_seconds,
+                    "selected_topics": selected_topics,
+                    "excluded_topics": excluded_topics,
+                }
+                if repair_feedback:
+                    call_kwargs["repair_feedback"] = repair_feedback
+                result = await call_single_provider(**call_kwargs)
+                return JSONResponse(
+                    content=result.model_dump(),
+                    headers={
+                        "X-Provider-Used": provider.name,
+                        "X-Model-Used": provider.model,
+                    },
+                )
+            except LeakageInterceptError as exc:
+                saw_leakage = True
+                logger.warning("通道 [%s] 触发二次防泄密拦截: %s", provider.name, exc)
+                errors.append(f"{provider.name}: leakage_intercepted")
+                break
+            except ScaffoldQualityError as exc:
+                quality_error_detail = str(exc)
+                logger.warning(
+                    "通道 [%s] 第 %d 次输出未通过硬质量校验: %s",
+                    provider.name,
+                    attempt,
+                    exc,
+                )
+                errors.append(f"{provider.name}: quality_guard")
+                if attempt < max_attempts:
+                    repair_feedback = quality_error_detail
+                    continue
+                break
+            except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+                saw_invalid_output = True
+                logger.warning(
+                    "通道 [%s] 第 %d 次 JSON 契约解析失败: %s",
+                    provider.name,
+                    attempt,
+                    exc,
+                )
+                errors.append(f"{provider.name}: invalid_json")
+                if attempt < max_attempts:
+                    repair_feedback = "上一次返回不是合法的 7 字段纯 JSON 对象，请仅输出严格合法的 JSON，避免多余说明或未转义符号。"
+                    continue
+                break
+            except Exception as exc:
+                err_str = str(exc)
+                low = err_str.lower()
+                if "402" in err_str or "429" in err_str or "free_limit" in low or "rate limit" in low:
+                    saw_rate_limit = True
+                elif "401" in err_str or "authentication" in low or "invalid api key" in low:
+                    saw_auth_error = True
+                elif isinstance(exc, TimeoutError) or "timeout" in low or "timed out" in low:
+                    saw_timeout = True
+                logger.warning("通道 [%s] 调用失败或超时，准备切换备通道: %s", provider.name, exc)
+                errors.append(f"{provider.name}: {type(exc).__name__}")
+                break
 
     # 若全部通道仅因防泄密拦截未通过，返回规范安全提示（绝不透传完整源码）
     if saw_leakage:
@@ -935,13 +1754,340 @@ async def generate_scaffold(payload: ScaffoldRequest) -> JSONResponse:
             },
         )
 
+    if quality_error_detail:
+        logger.warning("模型输出未通过硬质量校验: %s (%s)", quality_error_detail, "; ".join(errors))
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": "QUALITY_GUARD_INTERCEPTED",
+                "message": (
+                    f"本次模型生成结果未通过教学质量校验（非网络故障）：{quality_error_detail}\n"
+                    "建议直接点击「重新生成」再试一次；若使用公共免费轻量模型仍不稳定，可在右上角「API 接入」切换智谱 glm-4-flash 或 DeepSeek。"
+                ),
+            },
+        )
+
+    if saw_invalid_output:
+        logger.warning("模型输出格式不合格: %s", "; ".join(errors))
+        return JSONResponse(
+            status_code=502,
+            content={
+                "error": "INVALID_MODEL_OUTPUT",
+                "message": (
+                    "本次模型未按 7 字段规范格式返回内容（并非断网或通道故障）。\n"
+                    "建议点击「重新生成」，或将题干中的特殊符号（如 π）改写为 3.14159、简化长括号补充说明后再试。"
+                ),
+            },
+        )
+
+    if saw_timeout:
+        logger.warning("模型通道响应超时: %s", "; ".join(errors))
+        return JSONResponse(
+            status_code=504,
+            content={
+                "error": "TIMEOUT",
+                "message": (
+                    f"模型响应超时（超过 {int(timeout_seconds)} 秒未返回完整内容）。\n"
+                    "建议点击「重新生成」重试，或在右上角「API 接入」切换响应更快的国内通道（如智谱 glm-4-flash）。"
+                ),
+            },
+        )
+
     logger.error("所有模型通道均失败: %s", "; ".join(errors))
     return JSONResponse(
         status_code=503,
         content={
             "error": "ALL_PROVIDERS_FAILED",
-            "message": "当前 AI 通道连接超时或不可用，请检查网络，或点击右上角「API 接入」切换免费通道 / 开启离线演示模式。",
+            "message": "无法连接到当前 AI 通道，请检查网络或代理设置，也可以点击右上角「API 接入」切换通道或开启离线演示模式。",
         },
+    )
+
+
+@app.post("/api/check", response_model=CheckResponse)
+async def check_filled_blanks(payload: CheckRequest) -> JSONResponse:
+    """Web 端在线填空提交核查：L1 本地静态预检 + L2 可选本机 gcc 体检 + L3 内置规则/AI 苏格拉底核查。"""
+    chapter = payload.chapter.strip()
+    problem = payload.problem.strip()
+    skeleton_code = payload.skeleton_code
+
+    if chapter not in VALID_CHAPTERS:
+        return JSONResponse(status_code=400, content={"error": "INVALID_CHAPTER", "message": "请选择有效的已学章节。"})
+    try:
+        selected_topics, excluded_topics = resolve_selected_topics(chapter, payload.selected_topics)
+    except ValueError:
+        return JSONResponse(status_code=400, content={"error": "INVALID_TOPICS", "message": "请至少勾选当前章节的 1 项有效细则。"})
+
+    blank_ids = _extract_blank_ids_from_skeleton(skeleton_code)
+    if not blank_ids:
+        return JSONResponse(status_code=400, content={"error": "NO_BLANKS", "message": "未检测到可核查的骨架空位，请先生成思维脚手架。"})
+
+    answers: dict[int, str] = {}
+    for bid in blank_ids:
+        raw_val = payload.answers.get(str(bid), "")
+        answers[bid] = raw_val.strip() if isinstance(raw_val, str) else ""
+
+    # L1 本地 0-Token 预检：空填、C++ 混入、明显括号/引号未闭合
+    precheck_items: list[CheckBlankFeedback] = []
+    precheck_failed = False
+    for bid in blank_ids:
+        ans = answers[bid]
+        if not ans:
+            precheck_failed = True
+            precheck_items.append(
+                CheckBlankFeedback(id=bid, status="retry", feedback="这一空还没有填写内容，先写下你的想法再核查。")
+            )
+        elif re.search(r"\b(?:std\s*::|cout|cin|using\s+namespace)\b", ans):
+            precheck_failed = True
+            precheck_items.append(
+                CheckBlankFeedback(id=bid, status="retry", feedback="检测到 C++ 语法，本题需严格使用 C99 写法。")
+            )
+        elif not _has_balanced_delimiters(ans):
+            precheck_failed = True
+            precheck_items.append(
+                CheckBlankFeedback(id=bid, status="retry", feedback="括号或引号没有成对闭合，先检查一下符号配对。")
+            )
+        else:
+            precheck_items.append(CheckBlankFeedback(id=bid, status="pass", feedback="格式完整，待进一步语义核查。"))
+
+    filled_code = _fill_skeleton_code(skeleton_code, answers)
+    if precheck_failed:
+        empty_count = sum(1 for it in precheck_items if it.status == "retry")
+        resp = CheckResponse(
+            all_passed=False,
+            summary=f"有 {empty_count} 处空位未通过基础格式预检，请补全或修正后再提交核查。",
+            items=precheck_items,
+            filled_code=filled_code,
+            check_source="precheck",
+        )
+        return JSONResponse(content=resp.model_dump(), headers={"X-Check-Source": "precheck"})
+
+    # L2 可选本地 gcc/clang 只读语法体检（无编译器则无缝跳过）
+    compiler_checked, compiler_name, compiler_diags = _run_local_c_syntax_check(filled_code)
+
+    # L3-1 内置常见卡点练习：走确定性规则核查（零 Token、零限频、精准反例）
+    for case in PRACTICE_CASES:
+        if chapter == case["chapter"] and problem == case["problem"] and case.get("check_rules"):
+            all_passed, summary, items = _evaluate_rule_based_check(case["check_rules"], blank_ids, answers)
+            resp = CheckResponse(
+                all_passed=all_passed,
+                summary=summary,
+                items=items,
+                filled_code=filled_code,
+                check_source="practice-rule",
+                compiler_checked=compiler_checked,
+                compiler_name=compiler_name,
+                compiler_diagnostics=compiler_diags,
+            )
+            return JSONResponse(content=resp.model_dump(), headers={"X-Check-Source": "practice-rule"})
+
+    # L3-2 离线演示模式
+    if _is_mock_mode():
+        all_passed, summary, items = _evaluate_mock_check(blank_ids, answers)
+        resp = CheckResponse(
+            all_passed=all_passed,
+            summary=summary,
+            items=items,
+            filled_code=filled_code,
+            check_source="mock",
+            compiler_checked=compiler_checked,
+            compiler_name=compiler_name,
+            compiler_diagnostics=compiler_diags,
+        )
+        return JSONResponse(content=resp.model_dump(), headers={"X-Check-Source": "mock"})
+
+    # L3-3 真实大模型苏格拉底核查
+    try:
+        system_prompt = load_check_transfer_prompt()
+    except FileNotFoundError as exc:
+        return JSONResponse(status_code=503, content={"error": "SKILLS_MISSING", "message": str(exc)})
+
+    providers = get_configured_providers()
+    if not providers:
+        return JSONResponse(status_code=503, content={"error": "NO_PROVIDER_CONFIGURED", "message": "尚未配置可用的大模型 API 通道。"})
+
+    timeout_seconds = _get_timeout_seconds()
+    saw_rate_limit = False
+    saw_timeout = False
+    saw_invalid = False
+    for provider in providers:
+        try:
+            all_passed, summary, items = await call_provider_for_check(
+                provider=provider,
+                system_prompt=system_prompt,
+                chapter=chapter,
+                selected_topics=selected_topics,
+                excluded_topics=excluded_topics,
+                problem=problem,
+                skeleton_code=skeleton_code,
+                blank_ids=blank_ids,
+                answers=answers,
+                filled_code=filled_code,
+                compiler_diagnostics=compiler_diags,
+                timeout_seconds=timeout_seconds,
+            )
+            advisory = (
+                "当前使用公共免费轻量通道，复杂语义批改偶有波动；推荐在右上角「API 接入」切换智谱 glm-4-flash 或 DeepSeek 获得更稳定核查。"
+                if _infer_preset(provider.base_url) == "pollinations"
+                else ""
+            )
+            resp = CheckResponse(
+                all_passed=all_passed,
+                summary=summary,
+                items=items,
+                filled_code=filled_code,
+                check_source="ai",
+                compiler_checked=compiler_checked,
+                compiler_name=compiler_name,
+                compiler_diagnostics=compiler_diags,
+                model_advisory=advisory,
+            )
+            return JSONResponse(
+                content=resp.model_dump(),
+                headers={"X-Check-Source": provider.name, "X-Model-Used": provider.model},
+            )
+        except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+            saw_invalid = True
+            logger.warning("核查通道 [%s] 输出格式解析失败: %s", provider.name, exc)
+        except Exception as exc:
+            err_str = str(exc)
+            low = err_str.lower()
+            if "402" in err_str or "429" in err_str or "free_limit" in low or "rate limit" in low:
+                saw_rate_limit = True
+            elif isinstance(exc, TimeoutError) or "timeout" in low or "timed out" in low:
+                saw_timeout = True
+            logger.warning("核查通道 [%s] 调用失败: %s", provider.name, exc)
+
+    if saw_rate_limit:
+        return JSONResponse(
+            status_code=429,
+            content={"error": "RATE_LIMITED", "message": "公共免费通道触发限频（约 45 秒 1 次），稍候重试或切换智谱 glm-4-flash / DeepSeek。"},
+        )
+    if saw_timeout:
+        return JSONResponse(
+            status_code=504,
+            content={"error": "TIMEOUT", "message": f"核查响应超时（>{int(timeout_seconds)}s），请重试或切换响应更快的通道。"},
+        )
+    if saw_invalid:
+        return JSONResponse(
+            status_code=502,
+            content={"error": "INVALID_MODEL_OUTPUT", "message": "模型本次未按核查 JSON 规范返回，请再点一次「提交核查」重试。"},
+        )
+    return JSONResponse(
+        status_code=503,
+        content={"error": "ALL_PROVIDERS_FAILED", "message": "无法连接当前 AI 通道完成语义核查，请检查网络或切换通道。"},
+    )
+
+
+@app.post("/api/transfer", response_model=TransferResponse)
+async def generate_transfer_problem(payload: TransferRequest) -> JSONResponse:
+    """延申学习法同构迁移出题：支持可控双模式（课本习题 / AI 出题），免费公共通道默认课本习题，其他模型默认 AI 出题。"""
+    chapter = payload.chapter.strip()
+    problem = payload.problem.strip()
+    req_mode = (payload.mode or "auto").strip().lower()
+
+    if chapter not in VALID_CHAPTERS:
+        return JSONResponse(status_code=400, content={"error": "INVALID_CHAPTER", "message": "请选择有效的已学章节。"})
+    if req_mode not in {"auto", "textbook", "ai"}:
+        return JSONResponse(status_code=400, content={"error": "INVALID_MODE", "message": "迁移题来源仅支持 auto / textbook / ai。"})
+    try:
+        selected_topics, excluded_topics = resolve_selected_topics(chapter, payload.selected_topics)
+    except ValueError:
+        return JSONResponse(status_code=400, content={"error": "INVALID_TOPICS", "message": "请至少勾选当前章节的 1 项有效细则。"})
+
+    effective_mode = _get_default_transfer_mode() if req_mode == "auto" else req_mode
+    selected_ids = {t["id"] for t in selected_topics}
+
+    # 模式 1：课本习题（《C语言程序设计（第4版）》何钦铭/颜晖真实习题库，零 Token 瞬时响应）
+    if effective_mode == "textbook":
+        picked = pick_textbook_transfer_exercise(
+            chapter=chapter,
+            selected_topic_ids=selected_ids,
+            current_problem=problem,
+            exclude_ids=payload.exclude_ids,
+        )
+        advisory = (
+            "当前为免费公共通道/演示模式，已默认优先推荐《C语言程序设计（第4版）》课本习题；你也可以随时切换为「AI 出题」。"
+            if (_is_free_public_channel() or _is_mock_mode()) and req_mode == "auto"
+            else ""
+        )
+        resp = TransferResponse(**picked, model_advisory=advisory)
+        return JSONResponse(content=resp.model_dump(), headers={"X-Transfer-Mode": "textbook"})
+
+    # 模式 2：AI 出题（离线 Mock 兜底）
+    if _is_mock_mode():
+        picked = pick_textbook_transfer_exercise(
+            chapter=chapter,
+            selected_topic_ids=selected_ids,
+            current_problem=problem,
+            exclude_ids=payload.exclude_ids,
+        )
+        resp = TransferResponse(
+            exercise_id=f"mock-ai-{picked['exercise_id']}",
+            source_mode="ai",
+            source_label="AI 迁移出题（离线演示）",
+            title=f"{picked['title']}（变式）",
+            chapter=chapter,
+            topics=picked["topics"],
+            problem=picked["problem"],
+            shared_skill=picked["shared_skill"],
+            variation_point=picked["variation_point"],
+            model_advisory="当前处于离线演示模式，已展示同构变式示例；接入真实模型后将按当前题干实时生成新题。",
+        )
+        return JSONResponse(content=resp.model_dump(), headers={"X-Transfer-Mode": "ai-mock"})
+
+    # 模式 2：真实大模型延申迁移出题
+    try:
+        system_prompt = load_check_transfer_prompt()
+    except FileNotFoundError as exc:
+        return JSONResponse(status_code=503, content={"error": "SKILLS_MISSING", "message": str(exc)})
+
+    providers = get_configured_providers()
+    if not providers:
+        return JSONResponse(status_code=503, content={"error": "NO_PROVIDER_CONFIGURED", "message": "尚未配置可用的大模型 API 通道。"})
+
+    timeout_seconds = _get_timeout_seconds()
+    saw_rate_limit = False
+    saw_timeout = False
+    for provider in providers:
+        try:
+            transfer_resp = await call_provider_for_transfer(
+                provider=provider,
+                system_prompt=system_prompt,
+                chapter=chapter,
+                selected_topics=selected_topics,
+                excluded_topics=excluded_topics,
+                problem=problem or f"请围绕{chapter}的核心知识点出一道练习题。",
+                previous_titles=payload.previous_titles,
+                timeout_seconds=timeout_seconds,
+            )
+            if _infer_preset(provider.base_url) == "pollinations":
+                transfer_resp.model_advisory = "公共免费通道存在限频且出题稳定性有限，也可以一键切换至「课本习题」零延迟练习。"
+            return JSONResponse(
+                content=transfer_resp.model_dump(),
+                headers={"X-Transfer-Mode": "ai", "X-Provider-Used": provider.name, "X-Model-Used": provider.model},
+            )
+        except Exception as exc:
+            err_str = str(exc)
+            low = err_str.lower()
+            if "402" in err_str or "429" in err_str or "free_limit" in low or "rate limit" in low:
+                saw_rate_limit = True
+            elif isinstance(exc, TimeoutError) or "timeout" in low or "timed out" in low:
+                saw_timeout = True
+            logger.warning("迁移出题通道 [%s] 失败: %s", provider.name, exc)
+
+    if saw_rate_limit:
+        return JSONResponse(
+            status_code=429,
+            content={"error": "RATE_LIMITED", "message": "公共免费通道触发限频，建议先切至「课本习题」或配置智谱/DeepSeek 个人 Key。"},
+        )
+    if saw_timeout:
+        return JSONResponse(
+            status_code=504,
+            content={"error": "TIMEOUT", "message": "AI 迁移出题超时，可重试或一键切换至「课本习题」模式。"},
+        )
+    return JSONResponse(
+        status_code=502,
+        content={"error": "TRANSFER_FAILED", "message": "AI 迁移出题暂时未成功，可点重试或切换至「课本习题」模式。"},
     )
 
 
