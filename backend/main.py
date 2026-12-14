@@ -963,6 +963,247 @@ def _has_balanced_delimiters(expr: str) -> bool:
     return not in_str and not in_char and not stack
 
 
+def _collect_pointer_identifiers(code: str) -> tuple[set[str], set[str]]:
+    """从骨架代码中识别已声明为指针的变量与指针数组，避免对合法 scanf(\"%d\", p) 误报。"""
+    stripped = _strip_c_comments_and_strings(code)
+    pointer_ids: set[str] = set()
+    pointer_array_ids: set[str] = set()
+    decl_re = re.compile(
+        r"\b(?:static\s+|const\s+|unsigned\s+|signed\s+|long\s+|short\s+|struct\s+\w+\s+)*"
+        r"(?:int|double|float|char|long|short|void|size_t|FILE|\w+_t)\s*\*+\s*([A-Za-z_]\w*)(\s*\[)?"
+    )
+    for m in decl_re.finditer(stripped):
+        name, is_arr = m.group(1), bool(m.group(2))
+        if is_arr:
+            pointer_array_ids.add(name)
+        else:
+            pointer_ids.add(name)
+    for m in re.finditer(r",\s*\*+\s*([A-Za-z_]\w*)(\s*\[)?", stripped):
+        name, is_arr = m.group(1), bool(m.group(2))
+        if is_arr:
+            pointer_array_ids.add(name)
+        else:
+            pointer_ids.add(name)
+    return pointer_ids, pointer_array_ids
+
+
+def _extract_balanced_call_args(text: str, open_paren_idx: int) -> list[str] | None:
+    """从函数调用左括号位置起，按 C 词法提取顶层逗号分隔参数列表（支持嵌套括号/下标/字符串）。"""
+    if open_paren_idx >= len(text) or text[open_paren_idx] != "(":
+        return None
+    args: list[str] = []
+    cur: list[str] = []
+    depth_paren = 0
+    depth_bracket = 0
+    in_str = False
+    in_char = False
+    escaped = False
+
+    for i in range(open_paren_idx + 1, len(text)):
+        ch = text[i]
+        if in_str:
+            cur.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if in_char:
+            cur.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == "'":
+                in_char = False
+            continue
+
+        if ch == '"':
+            in_str = True
+            cur.append(ch)
+        elif ch == "'":
+            in_char = True
+            cur.append(ch)
+        elif ch == "(":
+            depth_paren += 1
+            cur.append(ch)
+        elif ch == ")":
+            if depth_paren == 0:
+                tail = "".join(cur).strip()
+                if tail or args:
+                    args.append(tail)
+                return args
+            depth_paren -= 1
+            cur.append(ch)
+        elif ch == "[":
+            depth_bracket += 1
+            cur.append(ch)
+        elif ch == "]":
+            depth_bracket = max(0, depth_bracket - 1)
+            cur.append(ch)
+        elif ch == "," and depth_paren == 0 and depth_bracket == 0:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    return None
+
+
+def _parse_scanf_specs(fmt_str: str) -> list[str]:
+    """解析 scanf 家族格式串中实际消耗参数的转换说明符（跳过 %% 与 %* 抑制项）。"""
+    cleaned = fmt_str.replace("%%", "")
+    spec_re = re.compile(r"%(\*)?(?:[0-9]+)?(?:hh|h|ll|l|L|j|z|t)?(\[[^\]]*\]|[diuoxXfFeEgGaAcspn])")
+    specs: list[str] = []
+    for m in spec_re.finditer(cleaned):
+        if m.group(1) == "*":
+            continue
+        specs.append(m.group(2))
+    return specs
+
+
+def _find_scanf_missing_ampersand(
+    filled_text: str,
+    *,
+    blank_ans: str,
+    is_single_blank_line: bool,
+    pointer_ids: set[str],
+    pointer_array_ids: set[str],
+) -> tuple[str, str] | None:
+    """检测 scanf/fscanf/sscanf 读入非指针标量、数组元素或结构体成员时漏写 & 的问题。"""
+    call_re = re.compile(r"\b(scanf|scanf_s|fscanf|fscanf_s|sscanf|sscanf_s)\s*\(")
+    lvalue_re = re.compile(
+        r"^[A-Za-z_]\w*(?:\s*(?:\[[^\]]+\]|\.\s*[A-Za-z_]\w*|->\s*[A-Za-z_]\w*))*$"
+    )
+    ans_code_compact = re.sub(r"\s+", "", _strip_c_comments_and_strings(blank_ans))
+    has_scanf_in_ans = bool(re.search(r"\b(?:scanf|scanf_s|fscanf|fscanf_s|sscanf|sscanf_s)\b", blank_ans))
+
+    for m in call_re.finditer(filled_text):
+        fn_name = m.group(1)
+        args = _extract_balanced_call_args(filled_text, m.end() - 1)
+        if not args:
+            continue
+        fmt_idx = 0 if fn_name in {"scanf", "scanf_s"} else 1
+        if len(args) <= fmt_idx + 1:
+            continue
+        fmt_arg = args[fmt_idx].strip()
+        m_fmt = re.fullmatch(r'"((?:\\.|[^"\\])*)"', fmt_arg)
+        if not m_fmt:
+            continue
+        specs = _parse_scanf_specs(m_fmt.group(1))
+        value_args = args[fmt_idx + 1 :]
+        for spec, raw_arg in zip(specs, value_args):
+            if spec == "s" or spec.startswith("["):
+                continue
+            arg = raw_arg.strip()
+            while arg.startswith("(") and arg.endswith(")") and _has_balanced_delimiters(arg[1:-1]):
+                arg = arg[1:-1].strip()
+            if not arg or arg.startswith("&") or arg in {"NULL", "0"}:
+                continue
+            if not lvalue_re.fullmatch(arg):
+                continue
+            if re.fullmatch(r"[A-Za-z_]\w*", arg) and arg in pointer_ids:
+                continue
+            m_arr = re.match(r"^([A-Za-z_]\w*)\s*\[", arg)
+            if m_arr and m_arr.group(1) in pointer_array_ids:
+                continue
+
+            arg_compact = re.sub(r"\s+", "", arg)
+            token_match = bool(
+                re.search(rf"(?<![A-Za-z0-9_]){re.escape(arg_compact)}(?![A-Za-z0-9_])", ans_code_compact)
+            )
+            owned_by_blank = is_single_blank_line or has_scanf_in_ans or token_match
+            if owned_by_blank:
+                return (
+                    f"调用 {fn_name} 读取 %{spec} 到 {arg} 时漏掉了取地址符 &，运行时会导致读入异常或崩溃！",
+                    f"对于普通变量、数组元素或结构体成员，传给 {fn_name} 时需在前面加取地址符：&{arg}。",
+                )
+    return None
+
+
+def _detect_c99_static_pitfall(
+    skeleton_code: str,
+    blank_id: int,
+    ans: str,
+    all_answers: dict[int, str] | None = None,
+) -> tuple[str, str] | None:
+    """基于大一 C99 高频痛点数据集的 0-Token 静态陷阱检测（仅对确定性低级错误触发，杜绝误杀）。"""
+    line_pattern = re.compile(rf"/\*\s*\[空\s*{blank_id}\b[^\]]*\]\s*\*/\s*_{{4,}}")
+    all_lines = skeleton_code.splitlines()
+    target_line = ""
+    target_idx = -1
+    for idx, ln in enumerate(all_lines):
+        if line_pattern.search(ln):
+            target_line = ln
+            target_idx = idx
+            break
+
+    answers_map = all_answers if all_answers is not None else {blank_id: ans}
+    if target_idx >= 0:
+        win_start = max(0, target_idx - 1)
+        win_end = min(len(all_lines), target_idx + 2)
+        window_raw = "\n".join(all_lines[win_start:win_end])
+        filled_window = _fill_skeleton_code(window_raw, answers_map)
+    else:
+        filled_window = ans
+    blanks_on_line = _extract_blank_ids_from_skeleton(target_line) if target_line else [blank_id]
+    is_single_blank_line = len(blanks_on_line) <= 1
+
+    stripped_ans = _strip_c_comments_and_strings(ans).strip()
+    in_if_or_while = bool(
+        target_line
+        and re.search(rf"\b(?:if|while)\s*\([^;]*\[空\s*{blank_id}\b", target_line)
+    )
+    in_for_cond = bool(
+        target_line
+        and re.search(rf"\bfor\s*\([^)]*\[空\s*{blank_id}\b[^)]*\)", target_line)
+    )
+
+    # 1. 条件表达式末尾误加多余分号（例如 if (a > 0;) 或 for 中条件后重复分号）
+    if (in_if_or_while or in_for_cond) and stripped_ans.endswith(";"):
+        return (
+            "条件表达式末尾多写了分号 ;，在括号内的条件空位中加分号会破坏语句结构或导致语法报错！",
+            "把这一空末尾多余的分号 ; 去掉，只保留纯条件表达式后再核查。",
+        )
+
+    # 2. if / while 条件判断中误写单等号赋值 =（放行 ((ch = getchar()) != EOF) 惯用法）
+    if in_if_or_while and re.search(r"(?<![=!<>+\-*/%&|^])=(?!=)", stripped_ans):
+        has_parenthesized_assign_cmp = bool(
+            re.search(r"\(.*=(?!=).*\)\s*(?:==|!=|<|>|<=|>=)", stripped_ans)
+        )
+        if not has_parenthesized_assign_cmp:
+            return (
+                "条件判断中疑似误用了单个等号 =（赋值），会把左侧变量强行改写而不是判断相等！",
+                "C 语言中比较相等请用双等号 ==；试着分别代入满足和不满足条件的输入走查一次。",
+            )
+
+    # 3. scanf/fscanf/sscanf 读入普通数值、数组元素或结构体成员漏写取地址符 &（同时检查整行回填上下文与空位内容）
+    pointer_ids, pointer_array_ids = _collect_pointer_identifiers(skeleton_code)
+    scanf_hit = _find_scanf_missing_ampersand(
+        filled_window,
+        blank_ans=ans,
+        is_single_blank_line=is_single_blank_line,
+        pointer_ids=pointer_ids,
+        pointer_array_ids=pointer_array_ids,
+    )
+    if scanf_hit:
+        return scanf_hit
+
+    # 4. 浮点赋值行中出现纯整数常量相除且无法整除（如 1 / 5、5 / 9、1 / 2）
+    is_float_line = bool(target_line and re.search(r"\b(?:double|float)\b", target_line))
+    if is_float_line:
+        for m_div in re.finditer(r"(?<![.\w])(\d+)\s*/\s*(\d+)(?![.\w])", stripped_ans):
+            num, den = int(m_div.group(1)), int(m_div.group(2))
+            if den > 1 and num % den != 0:
+                return (
+                    f"检测到整数常量相除 {num}/{den}：C 语言中两个整数相除会直接截断小数部分（{num}/{den} 结果为 {num // den}）！",
+                    f"将分子或分母写成浮点常量（如 {num}.0/{den} 或 {num}/{den}.0），再手算对比小数结果。",
+                )
+
+    return None
+
+
 def _run_local_c_syntax_check(filled_code: str) -> tuple[bool, str, list[str]]:
     """可选本地只读 C99 语法体检：自动探测 gcc/clang，仅执行 -fsyntax-only，不生成也不执行任何二进制。"""
     compiler_name = ""
@@ -1343,6 +1584,22 @@ async def serve_mermaid() -> Any:
     return JSONResponse(status_code=404, content={"error": "NOT_FOUND"})
 
 
+@app.get("/assets/tailwind.min.js", include_in_schema=False)
+async def serve_tailwind() -> Any:
+    library = resolve_resource("assets", "tailwind.min.js")
+    if library.is_file():
+        return FileResponse(library, media_type="text/javascript")
+    return JSONResponse(status_code=404, content={"error": "NOT_FOUND"})
+
+
+@app.get("/assets/highlight.min.js", include_in_schema=False)
+async def serve_highlight() -> Any:
+    library = resolve_resource("assets", "highlight.min.js")
+    if library.is_file():
+        return FileResponse(library, media_type="text/javascript")
+    return JSONResponse(status_code=404, content={"error": "NOT_FOUND"})
+
+
 @app.get("/api/health")
 async def health_check() -> dict[str, Any]:
     providers = get_configured_providers()
@@ -1599,14 +1856,17 @@ async def generate_scaffold(payload: ScaffoldRequest) -> JSONResponse:
                 skeleton_code=case["skeleton_code"],
                 blanks=[BlankItem(id=i, hint=hint) for i, hint in enumerate(case["hints"], 1)],
             )
-            return JSONResponse(content=result.model_dump(), headers={"X-Provider-Used": "practice"})
+            return JSONResponse(
+                content=result.model_dump(),
+                headers={"X-Provider-Used": "practice", "X-Attempts": "1"},
+            )
 
     # ---------- 离线演示开关 ----------
     if _is_mock_mode():
         mock_resp = build_mock_response(chapter, problem)
         return JSONResponse(
             content=mock_resp.model_dump(),
-            headers={"X-Provider-Used": "mock"},
+            headers={"X-Provider-Used": "mock", "X-Attempts": "1"},
         )
 
     # ---------- 动态加载 skills/*.md ----------
@@ -1674,6 +1934,7 @@ async def generate_scaffold(payload: ScaffoldRequest) -> JSONResponse:
                     headers={
                         "X-Provider-Used": provider.name,
                         "X-Model-Used": provider.model,
+                        "X-Attempts": str(attempt),
                     },
                 )
             except LeakageInterceptError as exc:
@@ -1879,6 +2140,36 @@ async def check_filled_blanks(payload: CheckRequest) -> JSONResponse:
                 compiler_diagnostics=compiler_diags,
             )
             return JSONResponse(content=resp.model_dump(), headers={"X-Check-Source": "practice-rule"})
+
+    # L1.5 C99 常见低级陷阱 0-Token 静态扫描（对自定义/AI 题无需 gcc 即可即时拦截典型语法逻辑坑）
+    pitfall_items: list[CheckBlankFeedback] = []
+    pitfall_hit = False
+    for bid in blank_ids:
+        hit = _detect_c99_static_pitfall(skeleton_code, bid, answers[bid], all_answers=answers)
+        if hit:
+            pitfall_hit = True
+            fb_msg, ce_msg = hit
+            pitfall_items.append(
+                CheckBlankFeedback(id=bid, status="retry", feedback=fb_msg, counterexample=ce_msg)
+            )
+        else:
+            pitfall_items.append(
+                CheckBlankFeedback(id=bid, status="pass", feedback="静态体检未发现常见语法陷阱。")
+            )
+    if pitfall_hit:
+        bad_ids = [it.id for it in pitfall_items if it.status == "retry"]
+        bad_str = "、".join(f"空 {i}" for i in bad_ids)
+        resp = CheckResponse(
+            all_passed=False,
+            summary=f"L1 静态体检在 {bad_str} 检测到 C99 高频易错陷阱，先按下方提示修正后再提交核查（0 Token）。",
+            items=pitfall_items,
+            filled_code=filled_code,
+            check_source="precheck",
+            compiler_checked=compiler_checked,
+            compiler_name=compiler_name,
+            compiler_diagnostics=compiler_diags,
+        )
+        return JSONResponse(content=resp.model_dump(), headers={"X-Check-Source": "precheck"})
 
     # L3-2 离线演示模式
     if _is_mock_mode():

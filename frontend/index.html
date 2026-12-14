@@ -7,16 +7,10 @@
   <link rel="icon" type="image/x-icon" href="/favicon.ico" />
   <link rel="icon" type="image/png" href="/assets/app_icon.png" />
 
-  <!-- Inter（拉丁与数字首选）+ MiSans（Regular 330 / Medium 380 / Semibold 520）+ JetBrains Mono（代码专用） -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/misans@4.0.0/lib/Normal/MiSans-Regular.min.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/misans@4.0.0/lib/Normal/MiSans-Medium.min.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/misans@4.0.0/lib/Normal/MiSans-Semibold.min.css" />
+  <!-- 100% 本地离线字体栈（无任何外部 Google Fonts / jsDelivr CDN 请求，断网机房 0ms 加载） -->
 
-  <!-- Tailwind CSS + 统一设计令牌与 MiSans 字重映射 -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tailwind CSS 3.4.17 本地化静态资源 + 统一设计令牌 -->
+  <script src="/assets/tailwind.min.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -49,12 +43,11 @@
             md: "8px",
             lg: "12px"
           },
-          /* MiSans 非标字重映射（330=Regular, 450->Medium 380 / Inter 500, 560->Semibold 520 / Inter 600）
-             若以后替换为标准字重中文字体，请改回 400 / 500 / 600 */
+          /* 标准字重映射（兼容本机系统字体栈：Microsoft YaHei UI / PingFang SC / Segoe UI） */
           fontWeight: {
-            normal: "330",
-            medium: "450",
-            semibold: "560"
+            normal: "400",
+            medium: "500",
+            semibold: "600"
           },
           fontSize: {
             "2xs": ["11px", "16px"], // 仅用于数字/英文，中文禁止使用
@@ -70,8 +63,8 @@
     };
   </script>
 
-  <!-- Highlight.js（下方自定义低饱和 Linear 代码配色） -->
-  <script src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/highlight.min.js"></script>
+  <!-- Highlight.js 11.10.0 本地化静态资源（下方自定义低饱和 Linear 代码配色） -->
+  <script src="/assets/highlight.min.js"></script>
 
   <!-- Mermaid 11.17.2 随应用提供，避免导图依赖 CDN 连通性。 -->
   <script src="/assets/mermaid.min.js"></script>
@@ -130,7 +123,7 @@
       font-family: "Inter", "MiSans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont, sans-serif;
       font-size: 13px;
       line-height: 22px;
-      font-weight: 330;
+      font-weight: 400;
       font-synthesis: none;
       letter-spacing: 0.01em;
       font-feature-settings: "cv11", "ss01", "ss03";
@@ -328,7 +321,7 @@
     .stepper-title {
       font-size: 13px;
       line-height: 18px;
-      font-weight: 450;
+      font-weight: 500;
       color: var(--fg-2);
       white-space: nowrap;
       overflow: hidden;
@@ -421,7 +414,7 @@
       border-radius: 5px;
       background: var(--accent-soft);
       color: var(--fg-1);
-      font: 450 12px/1 "JetBrains Mono", Consolas, monospace;
+      font: 500 12px/1 "JetBrains Mono", Consolas, monospace;
     }
 
     .workbench-step-submit {
@@ -442,14 +435,14 @@
       border: 1px solid var(--line-1);
       background: var(--bg-panel);
       font-size: 13px;
-      font-weight: 450;
+      font-weight: 500;
     }
 
     .workbench-chapters .lin-nav-item:hover { background: var(--bg-hover); }
     .workbench-chapters .lin-nav-item.active {
       border-color: var(--accent-ring);
       background: var(--accent-soft);
-      font-weight: 560;
+      font-weight: 600;
     }
 
     .workbench-topics-panel {
@@ -527,7 +520,7 @@
       font-weight: 700;
     }
 
-    .workbench-prep .lin-textarea { display: block; min-height: 108px; font-weight: 450; }
+    .workbench-prep .lin-textarea { display: block; min-height: 108px; font-weight: 500; }
 
     .workbench-example-menu { position: relative; }
 
@@ -555,8 +548,8 @@
       background: var(--bg-elevated);
     }
 
-    .workbench-prep .lin-btn-primary { height: 42px; font-size: 14px; font-weight: 560; }
-    #blank-hint-jump { font-weight: 560; }
+    .workbench-prep .lin-btn-primary { height: 42px; font-size: 14px; font-weight: 600; }
+    #blank-hint-jump { font-weight: 600; }
 
     .workbench-placeholder {
       display: grid;
@@ -650,7 +643,7 @@
       animation: modalIn 180ms var(--ease) both;
     }
 
-    /* ==================== 按钮体系（字重按 330/450 映射） ==================== */
+    /* ==================== 按钮体系（标准字重 400/500 映射） ==================== */
     .lin-btn {
       display: inline-flex;
       align-items: center;
@@ -660,7 +653,7 @@
       padding: 0 10px;
       border-radius: 6px;
       font-size: 12px;
-      font-weight: 450;
+      font-weight: 500;
       letter-spacing: 0.02em;
       color: var(--fg-2);
       background: rgba(255, 255, 255, 0.04);
@@ -686,7 +679,7 @@
     }
 
     .lin-btn-normal {
-      font-weight: 330;
+      font-weight: 400;
     }
 
     .lin-btn-icon {
@@ -704,7 +697,7 @@
       padding: 0 8px;
       border-radius: 6px;
       font-size: 12px;
-      font-weight: 330;
+      font-weight: 400;
       color: var(--fg-3);
       background: transparent;
       border: 1px solid transparent;
@@ -727,7 +720,7 @@
       padding: 0 14px;
       border-radius: 8px;
       font-size: 13px;
-      font-weight: 450;
+      font-weight: 500;
       letter-spacing: 0.02em;
       color: #ffffff;
       background: var(--accent);
@@ -778,7 +771,7 @@
       font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
       font-size: 11px;
       line-height: 16px;
-      font-weight: 450;
+      font-weight: 500;
       letter-spacing: 0;
       color: rgba(255, 255, 255, 0.85);
       background: rgba(255, 255, 255, 0.14);
@@ -797,7 +790,7 @@
       justify-content: space-between;
       gap: 8px;
       font-size: 13px;
-      font-weight: 330;
+      font-weight: 400;
       letter-spacing: 0.02em;
       color: var(--fg-3);
       background: transparent;
@@ -814,7 +807,7 @@
     .lin-nav-item.active {
       background: rgba(255, 255, 255, 0.06);
       color: var(--fg-1);
-      font-weight: 450;
+      font-weight: 500;
     }
 
     .lin-nav-item.active::before {
@@ -837,7 +830,7 @@
       padding: 10px 12px;
       font-size: 16px;
       line-height: 25px;
-      font-weight: 330;
+      font-weight: 400;
       letter-spacing: 0.01em;
       color: var(--fg-1);
       transition: border-color 120ms ease, box-shadow 120ms ease;
@@ -1019,16 +1012,16 @@
       border-radius: 4px;
       padding: 0 4px;
       line-height: 18px;
-      font-weight: 450;
+      font-weight: 500;
     }
 
     /* 行内实时填空输入框 */
     .blank-inline-input {
       display: inline-block;
-      min-width: 112px;
-      max-width: 340px;
+      min-width: 118px;
+      max-width: 390px;
       height: 24px;
-      padding: 0 7px;
+      padding: 0 8px;
       margin: 0 2px;
       border-radius: 4px;
       border: 1px solid var(--blank-line);
@@ -1277,7 +1270,7 @@
       color: var(--fg-3) !important;
       font-family: var(--diagram-font) !important;
       font-size: 12px !important;
-      font-weight: 330 !important;
+      font-weight: 400 !important;
       line-height: 18px !important;
       letter-spacing: 0.02em !important;
     }
@@ -1336,7 +1329,7 @@
       font-family: var(--diagram-font);
       font-size: 12px;
       line-height: 18px;
-      font-weight: 450;
+      font-weight: 500;
       padding: 0 6px;
       border-radius: 4px;
       margin-bottom: 4px;
@@ -1359,7 +1352,7 @@
     .flow-node-title {
       display: block;
       color: var(--fg-1);
-      font-weight: 450;
+      font-weight: 500;
     }
 
     /* ==================== 骨架屏 Shimmer 与微动效 ==================== */
@@ -1371,7 +1364,7 @@
     }
 
     .state-enter {
-      animation: stateIn 200ms var(--ease) both;
+      animation: stateIn 200ms var(--ease) backwards;
     }
 
     details[open] .hint-body {
@@ -1385,7 +1378,7 @@
 
     @keyframes stateIn {
       from { opacity: 0; transform: translateY(4px); }
-      to { opacity: 1; transform: translateY(0); }
+      to { opacity: 1; transform: none; }
     }
 
     @keyframes popoverIn {
@@ -1443,6 +1436,20 @@
           >
             <span id="health-dot" class="w-1.5 h-1.5 rounded-full bg-fg4 shrink-0"></span>
             <span id="health-text" class="truncate max-w-[180px]">检测通道...</span>
+          </button>
+
+          <button
+            id="mistake-book-btn"
+            type="button"
+            title="查看本地个人易错卡点错题本（仅存本机浏览器）"
+            aria-label="错题本"
+            class="lin-btn lin-btn-normal whitespace-nowrap"
+          >
+            <svg class="w-3.5 h-3.5 text-fg3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
+            </svg>
+            <span>错题本</span>
+            <span id="mistake-book-count" class="hidden px-1.5 rounded-full bg-warn/20 text-warn text-[11px] font-mono leading-4">0</span>
           </button>
 
           <button
@@ -1789,6 +1796,9 @@
                     <button id="copy-filled-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal">
                       <span id="copy-filled-text">复制已填代码</span>
                     </button>
+                    <button id="export-review-btn" type="button" title="导出本题的 Markdown 学习复盘笔记（含导图、已填代码与踩坑记录）" class="lin-btn lin-btn-sm lin-btn-normal">
+                      <span id="export-review-text">导出复盘 .md</span>
+                    </button>
                     <button id="copy-code-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal">
                       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
@@ -2048,6 +2058,43 @@
     </div>
   </div>
 
+  <!-- ==================== 本地个人易错卡点错题本弹窗 ==================== -->
+  <div id="mistake-book-modal" class="hidden fixed inset-0 z-50 lin-modal-backdrop flex items-center justify-center p-4">
+    <div class="lin-modal-panel w-full max-w-[680px] max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="workbench-panel-heading shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="workbench-panel-title">个人易错卡点错题本</span>
+          <span class="text-xs text-fg3">仅存本机浏览器 · 零云端上报</span>
+        </div>
+        <button id="mistake-modal-close-btn" type="button" class="lin-ghost-btn">
+          <span>关闭</span>
+          <span class="lin-kbd">Esc</span>
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto space-y-3.5">
+        <div id="mistake-stats-box" class="rounded-md bg-inset border border-line1 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-medium text-fg2">薄弱章节分布</span>
+            <span id="mistake-stats-summary" class="text-xs text-fg3">暂无错题记录</span>
+          </div>
+          <div id="mistake-chapter-stats" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="transfer-mode-switch" role="group" aria-label="错题状态筛选">
+            <button id="mistake-filter-pending" type="button" class="transfer-mode-btn" aria-pressed="true">待攻克</button>
+            <button id="mistake-filter-all" type="button" class="transfer-mode-btn" aria-pressed="false">全部</button>
+            <button id="mistake-filter-mastered" type="button" class="transfer-mode-btn" aria-pressed="false">已掌握</button>
+          </div>
+          <button id="mistake-clear-btn" type="button" class="lin-ghost-btn text-xs text-fg3 hover:text-err">清空错题本</button>
+        </div>
+
+        <div id="mistake-book-list" class="space-y-2.5"></div>
+      </div>
+    </div>
+  </div>
+
   <script>
     // =========================================================================
     // 常量与状态
@@ -2055,6 +2102,7 @@
     const MAX_LENGTH = 500;
     const STORAGE_KEY_GLASS = "c_scaffold_glass_rim";
     const STORAGE_KEY_DRAFT = "c_scaffold_draft";
+    const STORAGE_KEY_MISTAKES = "c_scaffold_mistake_book_v1";
 
     let CHAPTERS = [
       {
@@ -2270,8 +2318,10 @@
     let totalBlankCount = 0;
     let currentScaffoldChapter = "";
     let currentScaffoldProblem = "";
+    let currentScaffoldData = null;
     let currentCheckResult = null;
     let currentTransferProblem = null;
+    let mistakeBookFilter = "pending";
     let defaultTransferMode = "textbook";
     let transferMode = "textbook";
     let userPickedTransferMode = false;
@@ -2459,6 +2509,19 @@
       transferAdvisoryBox: document.getElementById("transfer-advisory-box"),
       transferDefaultHint: document.getElementById("transfer-default-hint"),
       transferApplyBtn: document.getElementById("transfer-apply-btn"),
+      exportReviewBtn: document.getElementById("export-review-btn"),
+      exportReviewText: document.getElementById("export-review-text"),
+      mistakeBookBtn: document.getElementById("mistake-book-btn"),
+      mistakeBookCount: document.getElementById("mistake-book-count"),
+      mistakeBookModal: document.getElementById("mistake-book-modal"),
+      mistakeModalCloseBtn: document.getElementById("mistake-modal-close-btn"),
+      mistakeStatsSummary: document.getElementById("mistake-stats-summary"),
+      mistakeChapterStats: document.getElementById("mistake-chapter-stats"),
+      mistakeFilterPending: document.getElementById("mistake-filter-pending"),
+      mistakeFilterAll: document.getElementById("mistake-filter-all"),
+      mistakeFilterMastered: document.getElementById("mistake-filter-mastered"),
+      mistakeClearBtn: document.getElementById("mistake-clear-btn"),
+      mistakeBookList: document.getElementById("mistake-book-list"),
       blanksContainer: document.getElementById("blanks-container"),
       blankLinkStatus: document.getElementById("blank-link-status"),
       blankHintJump: document.getElementById("blank-hint-jump"),
@@ -3362,7 +3425,7 @@
     // =========================================================================
     function syncBlankInputWidth(inputEl) {
       const len = Math.max((inputEl.value || "").length, (inputEl.placeholder || "").length, 10);
-      inputEl.style.width = `${Math.min(34, len + 2)}ch`;
+      inputEl.style.width = `${Math.min(40, len + 4)}ch`;
     }
 
     function updateBlankFillProgress() {
@@ -3570,6 +3633,7 @@
           return;
         }
         renderCheckFeedback(data);
+        recordMistakeFromCheck(chapter, currentScaffoldProblem || el.problemInput.value.trim(), getSelectedTopicIds(chapter), data);
         el.checkFeedbackPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
         if (data.all_passed) {
           handleLoadTransfer(false);
@@ -3696,6 +3760,7 @@
       visitedBlanks.clear();
       currentScaffoldChapter = chapter;
       currentScaffoldProblem = el.problemInput.value.trim();
+      currentScaffoldData = data;
       currentCheckResult = null;
       currentTransferProblem = null;
       el.checkFeedbackPanel.classList.add("hidden");
@@ -4335,6 +4400,7 @@
       if (e.key === "Escape") {
         toggleSettingsPopover(false);
         if (!el.apiModal.classList.contains("hidden")) closeApiModal();
+        if (!el.mistakeBookModal.classList.contains("hidden")) closeMistakeModal();
         if (!el.flowModal.classList.contains("hidden")) closeFlowModal();
       }
     });
@@ -4381,9 +4447,298 @@
       saveDraft();
     });
 
+    // =========================================================================
+    // 本地个人易错卡点错题本 & Markdown 学习复盘导出（100% 本地离线）
+    // =========================================================================
+    function loadMistakeBook() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_MISTAKES);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveMistakeBook(entries) {
+      try {
+        localStorage.setItem(STORAGE_KEY_MISTAKES, JSON.stringify(entries.slice(0, 60)));
+      } catch {}
+      updateMistakeBookBadge();
+    }
+
+    function makeMistakeKey(chapter, problem) {
+      return `${(chapter || "").trim()}::${(problem || "").trim().slice(0, 120)}`;
+    }
+
+    function updateMistakeBookBadge() {
+      const entries = loadMistakeBook();
+      const pendingCount = entries.filter((e) => !e.mastered).length;
+      if (!el.mistakeBookCount) return;
+      if (pendingCount > 0) {
+        el.mistakeBookCount.textContent = String(pendingCount);
+        el.mistakeBookCount.classList.remove("hidden");
+      } else {
+        el.mistakeBookCount.classList.add("hidden");
+      }
+    }
+
+    function recordMistakeFromCheck(chapter, problem, topics, checkData) {
+      const cleanProblem = (problem || "").trim();
+      if (!cleanProblem || !checkData) return;
+      const entries = loadMistakeBook();
+      const key = makeMistakeKey(chapter, cleanProblem);
+      const idx = entries.findIndex((e) => e.key === key);
+      const nowStr = new Date().toLocaleString("zh-CN", { hour12: false });
+
+      if (checkData.all_passed) {
+        if (idx >= 0) {
+          entries[idx].mastered = true;
+          entries[idx].lastUpdated = nowStr;
+          saveMistakeBook(entries);
+        }
+        return;
+      }
+
+      const failedItem = (checkData.items || []).find((it) => it.status === "retry" || it.status === "warn");
+      const feedbackText = failedItem ? `空 ${failedItem.id}：${failedItem.feedback || ""}` : (checkData.summary || "核查未通过");
+      const counterexample = failedItem ? (failedItem.counterexample || "") : "";
+
+      if (idx >= 0) {
+        entries[idx].mistakeCount = (entries[idx].mistakeCount || 1) + 1;
+        entries[idx].mastered = false;
+        entries[idx].topics = Array.isArray(topics) ? topics : [];
+        entries[idx].lastFeedback = feedbackText;
+        entries[idx].lastCounterexample = counterexample;
+        entries[idx].lastUpdated = nowStr;
+        const [moved] = entries.splice(idx, 1);
+        entries.unshift(moved);
+      } else {
+        entries.unshift({
+          key,
+          chapter,
+          topics: Array.isArray(topics) ? topics : [],
+          problem: cleanProblem,
+          mistakeCount: 1,
+          mastered: false,
+          lastFeedback: feedbackText,
+          lastCounterexample: counterexample,
+          lastUpdated: nowStr
+        });
+      }
+      saveMistakeBook(entries);
+    }
+
+    function renderMistakeBookModal() {
+      const entries = loadMistakeBook();
+      const pending = entries.filter((e) => !e.mastered);
+      const mastered = entries.filter((e) => e.mastered);
+
+      el.mistakeFilterPending.setAttribute("aria-pressed", String(mistakeBookFilter === "pending"));
+      el.mistakeFilterAll.setAttribute("aria-pressed", String(mistakeBookFilter === "all"));
+      el.mistakeFilterMastered.setAttribute("aria-pressed", String(mistakeBookFilter === "mastered"));
+
+      if (entries.length === 0) {
+        el.mistakeStatsSummary.textContent = "暂无错题记录 · 核查出错时会自动沉淀到这里";
+        el.mistakeChapterStats.innerHTML = "";
+      } else {
+        el.mistakeStatsSummary.textContent = `共 ${entries.length} 题 · 待攻克 ${pending.length} 题 · 已掌握 ${mastered.length} 题`;
+        const chapterMap = new Map();
+        pending.forEach((item) => {
+          chapterMap.set(item.chapter, (chapterMap.get(item.chapter) || 0) + 1);
+        });
+        el.mistakeChapterStats.innerHTML = "";
+        if (chapterMap.size === 0) {
+          el.mistakeChapterStats.innerHTML = '<span class="text-xs text-ok">当前所有记录的卡点题均已攻克！</span>';
+        } else {
+          Array.from(chapterMap.entries())
+            .sort((a, b) => b[1] - a[1])
+            .forEach(([chap, cnt]) => {
+              const pill = document.createElement("span");
+              pill.className = "px-2 py-0.5 rounded-sm bg-warn/15 border border-warn/30 text-warn text-xs";
+              pill.textContent = `${chap} · ${cnt} 题`;
+              el.mistakeChapterStats.appendChild(pill);
+            });
+        }
+      }
+
+      const shown = mistakeBookFilter === "pending"
+        ? pending
+        : mistakeBookFilter === "mastered"
+          ? mastered
+          : entries;
+
+      el.mistakeBookList.innerHTML = "";
+      if (shown.length === 0) {
+        el.mistakeBookList.innerHTML = '<div class="rounded-md border border-line1 bg-inset p-6 text-center text-sm text-fg3">当前筛选下暂无错题记录。</div>';
+        return;
+      }
+
+      shown.forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "rounded-md border border-line1 bg-elevated p-3 space-y-2";
+        const statusBadge = item.mastered
+          ? '<span class="check-status-badge" data-status="pass">已掌握</span>'
+          : `<span class="check-status-badge" data-status="retry">待攻克 · 卡点 ${item.mistakeCount || 1} 次</span>`;
+        const ceHtml = item.lastCounterexample
+          ? `<div class="text-xs text-fg3 bg-inset border border-line1 rounded-sm px-2.5 py-1.5">反例提醒：${escapeHtml(item.lastCounterexample)}</div>`
+          : "";
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-medium text-blank">${escapeHtml(item.chapter)}</span>
+              ${statusBadge}
+            </div>
+            <span class="text-xs text-fg4">${escapeHtml(item.lastUpdated || "")}</span>
+          </div>
+          <p class="text-sm text-fg1 leading-6">${escapeHtml(item.problem)}</p>
+          <p class="text-xs text-fg2">${escapeHtml(item.lastFeedback || "")}</p>
+          ${ceHtml}
+          <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
+            <button type="button" class="mistake-del-btn lin-ghost-btn text-xs text-fg4 hover:text-err">移除</button>
+            <div class="flex items-center gap-1.5">
+              <button type="button" class="mistake-transfer-btn lin-btn lin-btn-sm lin-btn-normal">同构迁移</button>
+              <button type="button" class="mistake-retry-btn lin-btn-primary h-7 px-3 text-xs">原题重练 →</button>
+            </div>
+          </div>
+        `;
+        card.querySelector(".mistake-del-btn").addEventListener("click", () => {
+          const next = loadMistakeBook().filter((e) => e.key !== item.key);
+          saveMistakeBook(next);
+          renderMistakeBookModal();
+        });
+        card.querySelector(".mistake-retry-btn").addEventListener("click", () => {
+          if (CHAPTERS.some((c) => c.name === item.chapter)) {
+            selectedChapter = item.chapter;
+            if (Array.isArray(item.topics) && item.topics.length > 0) {
+              const chapObj = getChapterObj(item.chapter);
+              const validSet = new Set((chapObj?.topics || []).map((t) => t.id));
+              const kept = item.topics.filter((tid) => validSet.has(tid));
+              if (kept.length > 0) selectedTopicsByChapter.set(item.chapter, new Set(kept));
+            }
+          }
+          el.problemInput.value = item.problem;
+          renderChapters();
+          updateCharCounter();
+          showInputAlert("");
+          saveDraft();
+          closeMistakeModal();
+          handleSubmit();
+        });
+        card.querySelector(".mistake-transfer-btn").addEventListener("click", () => {
+          if (CHAPTERS.some((c) => c.name === item.chapter)) {
+            selectedChapter = item.chapter;
+            currentScaffoldChapter = item.chapter;
+          }
+          currentScaffoldProblem = item.problem;
+          el.problemInput.value = item.problem;
+          renderChapters();
+          updateCharCounter();
+          closeMistakeModal();
+          switchRightState("result");
+          handleLoadTransfer(true);
+        });
+        el.mistakeBookList.appendChild(card);
+      });
+    }
+
+    function openMistakeModal() {
+      renderMistakeBookModal();
+      el.mistakeBookModal.classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+    }
+
+    function closeMistakeModal() {
+      el.mistakeBookModal.classList.add("hidden");
+      document.body.style.overflow = "";
+    }
+
+    function exportStudyReviewMarkdown() {
+      if (!rawSkeletonCode) return;
+      const chap = currentScaffoldChapter || selectedChapter;
+      const prob = currentScaffoldProblem || el.problemInput.value.trim();
+      const filledCode = buildFilledCodeSnapshot();
+      const vars = (currentScaffoldData && Array.isArray(currentScaffoldData.variables)) ? currentScaffoldData.variables : [];
+      const blanks = (currentScaffoldData && Array.isArray(currentScaffoldData.blanks)) ? currentScaffoldData.blanks : [];
+      const mermaidSrc = (currentScaffoldData && currentScaffoldData.mermaid) ? currentScaffoldData.mermaid : "";
+      const dateStr = new Date().toISOString().slice(0, 10);
+
+      const lines = [
+        `# C语起手式学习复盘笔记（${chap}）`,
+        "",
+        `- **日期**：${dateStr}`,
+        `- **章节与已勾细则**：${chap}（${getSelectedTopicIds(chap).join(" / ")}）`,
+        "",
+        "## 一、题目与中文思路",
+        "",
+        prob || "（未填写题干）",
+        "",
+      ];
+
+      if (vars.length > 0) {
+        lines.push("## 二、核心变量规划", "", "| 变量名 | 类型 | 作用 |", "| :--- | :--- | :--- |");
+        vars.forEach((v) => lines.push(`| \`${v.name}\` | \`${v.type}\` | ${v.purpose} |`));
+        lines.push("");
+      }
+
+      if (mermaidSrc) {
+        lines.push("## 三、启发式逻辑导图", "", "```mermaid", mermaidSrc.trim(), "```", "");
+      }
+
+      lines.push("## 四、我的 C99 补全代码", "", "```c", filledCode.trim(), "```", "");
+
+      if (currentCheckResult) {
+        lines.push(
+          "## 五、在线核查诊断与踩坑反例",
+          "",
+          `- **总体结论**：${currentCheckResult.all_passed ? "全部通过" : "仍需修改"} — ${currentCheckResult.summary || ""}`,
+        );
+        (currentCheckResult.items || []).forEach((it) => {
+          const ce = it.counterexample ? `（反例：${it.counterexample}）` : "";
+          lines.push(`- **空 ${it.id}** [${it.status}]：${it.feedback || ""}${ce}`);
+        });
+        lines.push("");
+      }
+
+      if (blanks.length > 0) {
+        lines.push("## 六、逐空思考锦囊", "");
+        blanks.forEach((b) => lines.push(`${b.id}. **空 ${b.id}**：${b.hint}`));
+        lines.push("");
+      }
+
+      const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const safeChap = chap.replace(/[^\u4e00-\u9fa5A-Za-z0-9_-]+/g, "_");
+      a.href = url;
+      a.download = `C语起手式复盘_${safeChap}_${dateStr}.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      el.exportReviewText.textContent = "已导出 .md";
+      setTimeout(() => { el.exportReviewText.textContent = "导出复盘 .md"; }, 2000);
+    }
+
+    el.mistakeBookBtn?.addEventListener("click", openMistakeModal);
+    el.mistakeModalCloseBtn?.addEventListener("click", closeMistakeModal);
+    el.mistakeBookModal?.addEventListener("click", (e) => {
+      if (e.target === el.mistakeBookModal) closeMistakeModal();
+    });
+    el.mistakeFilterPending?.addEventListener("click", () => { mistakeBookFilter = "pending"; renderMistakeBookModal(); });
+    el.mistakeFilterAll?.addEventListener("click", () => { mistakeBookFilter = "all"; renderMistakeBookModal(); });
+    el.mistakeFilterMastered?.addEventListener("click", () => { mistakeBookFilter = "mastered"; renderMistakeBookModal(); });
+    el.mistakeClearBtn?.addEventListener("click", () => {
+      saveMistakeBook([]);
+      renderMistakeBookModal();
+    });
+    el.exportReviewBtn?.addEventListener("click", exportStudyReviewMarkdown);
+
     // 初始化
     initGlassPreference();
     restoreDraft();
+    updateMistakeBookBadge();
     renderChapters();
     loadChaptersFromServer();
     renderQuickSamples();

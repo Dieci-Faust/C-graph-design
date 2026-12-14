@@ -39,6 +39,10 @@ try {
         --add-data "assets\app_icon.png;assets" `
         --add-data "assets\mermaid.min.js;assets" `
         --add-data "assets\mermaid.LICENSE.txt;assets" `
+        --add-data "assets\tailwind.min.js;assets" `
+        --add-data "assets\tailwind.LICENSE.txt;assets" `
+        --add-data "assets\highlight.min.js;assets" `
+        --add-data "assets\highlight.LICENSE.txt;assets" `
         --hidden-import "uvicorn.logging" `
         --hidden-import "uvicorn.loops.auto" `
         --hidden-import "uvicorn.protocols.http.auto" `
