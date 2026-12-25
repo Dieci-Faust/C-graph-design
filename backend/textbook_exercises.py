@@ -367,7 +367,7 @@ TEXTBOOK_EXERCISES: tuple[dict[str, Any], ...] = (
         "problem": "从输入文本文件 in.txt 读取若干整数，筛选出其中所有的偶数并写入输出文件 out.txt（每行一个），做好两个文件指针的打开失败检查与关闭。",
         "shared_skill": "双文件流协同（fscanf 读 + fprintf 写）与安全资源释放",
         "variation_point": "由单文件只读迁移到读写双文件流，注意第二个文件打开失败时也要关闭第一个文件",
-        "keywords": ("文件", "素数", "读写", "fscanf", "fprintf", "筛选"),
+        "keywords": ("文件", "偶数", "读写", "fscanf", "fprintf", "筛选"),
     },
     {
         "id": "tb-12-3",
@@ -383,10 +383,26 @@ TEXTBOOK_EXERCISES: tuple[dict[str, Any], ...] = (
 )
 
 
+_DEDUP_STRIP_RE = re.compile(r"[\s，。、；：！？（）().,;:!?]+")
+
+
+def _normalize_problem_text(text: str) -> str:
+    return _DEDUP_STRIP_RE.sub("", text).lower()
+
+
+def _keyword_matches(kw: str, cur_low: str) -> bool:
+    kw_low = kw.lower()
+    if kw_low.isascii() and len(kw_low) >= 2:
+        # 使用 re.ASCII 边界，既防止 "for" 误命中 "format"，也兼容中文与英文紧邻（如 "使用for循环"）
+        return bool(re.search(rf"\b{re.escape(kw_low)}\b", cur_low, re.ASCII))
+    return kw_low in cur_low
+
+
 def _tokenize_chinese_and_words(text: str) -> set[str]:
-    clean = re.sub(r"\s+", "", text.lower())
-    tokens = set(re.findall(r"[a-z_][a-z0-9_]*", clean))
+    low = text.lower()
+    tokens = set(re.findall(r"[a-z_][a-z0-9_]*", low))
     # 收集 2-gram 中文词片用于粗粒度相似度匹配
+    clean = re.sub(r"\s+", "", low)
     zh_chunks = re.findall(r"[\u4e00-\u9fff]+", clean)
     for chunk in zh_chunks:
         for i in range(len(chunk) - 1):
@@ -402,34 +418,43 @@ def pick_textbook_transfer_exercise(
 ) -> dict[str, Any]:
     """按当前章节、已勾选细则与当前题干挑选一道同构的《C语言程序设计（第4版）》课本习题。"""
     excluded = set(exclude_ids or [])
-    normalized_cur = re.sub(r"\s+", "", current_problem)
+    normalized_cur = _normalize_problem_text(current_problem)
 
     chapter_pool = [ex for ex in TEXTBOOK_EXERCISES if ex["chapter"] == chapter]
     if not chapter_pool:
-        chapter_pool = list(TEXTBOOK_EXERCISES)
+        raise ValueError(f"未找到章节「{chapter}」对应的课本习题")
 
-    # 优先筛选：所需细则均已勾选，且不与当前题干完全相同
-    eligible = [
-        ex
-        for ex in chapter_pool
-        if set(ex["topics"]).issubset(selected_topic_ids)
-        and re.sub(r"\s+", "", ex["problem"]) != normalized_cur
+    # 优先筛选：所需细则均已勾选，且不与当前题干（忽略空白与常见中英文标点）相同
+    non_dup_pool = [ex for ex in chapter_pool if _normalize_problem_text(ex["problem"]) != normalized_cur]
+    strict_eligible = [
+        ex for ex in non_dup_pool if set(ex["topics"]).issubset(selected_topic_ids)
     ]
-    if not eligible:
-        eligible = [ex for ex in chapter_pool if re.sub(r"\s+", "", ex["problem"]) != normalized_cur] or chapter_pool
+    used_strict_subset = bool(strict_eligible)
+    if strict_eligible:
+        eligible = strict_eligible
+    else:
+        eligible = non_dup_pool or chapter_pool
 
     unseen = [ex for ex in eligible if ex["id"] not in excluded]
     candidates = unseen if unseen else eligible
 
+    cur_low = current_problem.lower()
     cur_tokens = _tokenize_chinese_and_words(current_problem)
 
-    def _score(ex: dict[str, Any]) -> tuple[int, int, str]:
-        kw_hits = sum(1 for kw in ex.get("keywords", ()) if kw.lower() in current_problem.lower())
+    def _rank_key(ex: dict[str, Any]) -> tuple[Any, ...]:
+        ex_topics = set(ex["topics"])
+        kw_hits = sum(1 for kw in ex.get("keywords", ()) if _keyword_matches(kw, cur_low))
         ex_tokens = _tokenize_chinese_and_words(ex["title"] + ex["problem"] + ex["shared_skill"])
-        overlap = len(cur_tokens & ex_tokens)
-        return (kw_hits * 3 + overlap, len(ex["topics"]), ex["id"])
+        overlap_count = kw_hits * 3 + len(cur_tokens & ex_tokens)
+        if used_strict_subset:
+            # 全部细则均已勾选：优先题干相关性更高，其次选细则更聚焦（更窄）的题
+            return (-overlap_count, len(ex["topics"]), ex["id"])
+        # 回退态：优先最少未勾选细则，其次最高已勾选细则重合与题干相关性，最后选更窄的题
+        missing_topic_count = len(ex_topics - selected_topic_ids)
+        topic_overlap = len(ex_topics & selected_topic_ids)
+        return (missing_topic_count, -topic_overlap, -overlap_count, len(ex["topics"]), ex["id"])
 
-    best = max(candidates, key=_score)
+    best = min(candidates, key=_rank_key)
     return {
         "exercise_id": best["id"],
         "source_mode": "textbook",

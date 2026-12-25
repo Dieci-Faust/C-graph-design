@@ -19,21 +19,36 @@
 
 **[下载 Windows 免配置桌面版（Releases）→](https://github.com/Dieci-Faust/C-graph-design/releases/latest)** · [查看全部历史版本](https://github.com/Dieci-Faust/C-graph-design/releases)
 
+> 目前仅提供 **Windows x64** 预编译桌面包（`.exe` / 便携 `.zip`）；macOS / Linux 请按「方式二：源码运行」启动。
+
 </div>
 
 ---
 
-## v0.6.0 更新
+## v0.7.0 更新
+
+- **5 步学习闭环工作台**：`1 选定已学章节 → 2 输入题目思路 → 3 生成脚手架 → 4 在线填空核查 → 5 同构迁移练习`，顶部步骤条实时反馈进度。
+- **第 4 版教材细则裁剪**：完整覆盖《C语言程序设计（第4版）》第 2–12 章（11 大章）与章内细则多选（默认全选，可取消未学项），越界细则在 0-Token 层直接提示禁止。
+- **在线填空核查三道闸**：L1 本地格式预检 → L1.5 零 Token C99 高频陷阱扫描（条件误写 `=`、`scanf` 漏 `&`、整除截断、多余分号等）→ L2 可选本机 `gcc`/`clang -std=c99 -fsyntax-only` 只读语法体检（沙盒化头文件白名单、超时进程树强杀）→ L3 内置卡点规则 / AI 苏格拉底逐空反例核查。
+- **同构迁移双模式**：`课本习题 | AI 出题` 可控切换，内置 **33 道**覆盖 11 章的课本习题，支持「换一道」去重；免费公共通道默认优先推荐课本习题。
+- **错题本与复盘导出**：核查踩坑自动沉淀到本地错题本（筛选 / 删除 / 同构迁移 / 原题重练），一键导出 Markdown 学习复盘笔记。
+- **100% 离线零 CDN**：Tailwind CSS、Highlight.js 与 Mermaid 全部本地托管；Mermaid v11 渲染失败时自动降级为编号顺序指引。
+- **安全与稳定性加固**：回环 `Host`/`Origin` 一致校验、CSP 响应头、SSRF 防线、`skills/` 提示词热更新、`.env` 原子写入与脱敏回显、主备通道防断路；`verify_stability.py`（130 项）+ `verify_v05.py`（43 项）+ `benchmark_stability.py --mock` 全链路回归门禁纳入 CI 与发布流水线。
+
+<details>
+<summary>v0.6.0 更新（工作台与离线导图）</summary>
 
 - **练习工作台**。顶栏加宽，章节和题目各占一整行。区块标题用楷体，代码使用等宽字体和语法高亮。
-- **彩色导图与和谐冷色调**。紫色实线指引主路径，灰色实线表示其他分支，青绿虚线表示返回前步；思考空采用与蓝紫主色邻近和谐的冰青蓝高亮，顶栏下方新增 4 步横向进度条实时反馈进度。
+- **彩色导图与和谐冷色调**。紫色实线指引主路径，灰色实线表示其他分支，青绿虚线表示返回前步；思考空采用与蓝紫主色邻近和谐的冰青蓝高亮。
 - **逐空联动**。点「思考空」即可定位并高亮代码行和对应锦囊，提示按需展开。
 - **内置 Mermaid**。完整导图可切换为编号顺序指引。渲染失败时自动切换，空位定位仍可用。
 
-<details>
-<summary>v0.5 版界面预览</summary>
+</details>
 
-![v0.5 版 C语起手式工作台](./docs/preview.png)
+<details>
+<summary>点击查看 v0.7.0 界面预览</summary>
+
+![C语起手式工作台](./docs/preview.png)
 
 </details>
 
@@ -48,8 +63,8 @@
 | 模块 | 作用说明 |
 | :--- | :--- |
 | **1. 核心变量规划** | 梳理必需的变量名、C99 类型与白话用途，先定“数据容器”再写逻辑 |
-| **2. 启发式逻辑导图** | 用 `[思考空X]` 提示关键问题，支持 `50%–250%` 缩放、拖拽和全屏 |
-| **3. C99 挖空骨架** | 仅在核心逻辑处挖出 `3~5` 个空位（`/* [空X: 思考方向引导] */ ______`），支持高亮预览与一键复制至本地 IDE 自行补全调试 |
+| **2. 启发式逻辑导图** | 用 `[思考空X]` 提示关键问题，支持 `50%–250%` 缩放、拖拽和全屏；点击节点联动聚焦对应空位 |
+| **3. C99 挖空骨架** | 仅在核心逻辑处挖出 `2~5` 个空位（推荐 `3~5` 个，`/* [空X: 思考方向引导] */ ______`），在行内直接填写，支持高亮预览与一键复制已填代码 / 骨架至本地 IDE 自行调试 |
 | **4. 逐空思考锦囊** | 默认全部折叠，卡住时按需展开单条方向提示，绝不剧透具体表达式或答案 |
 
 ---
@@ -57,13 +72,18 @@
 ## 核心工程特性
 
 - **三重安全与防泄密护栏**
-  - **0-Token 前置拦截**：前后端双重校验空输入、超过 500 字与非法章节，无效请求直接拦截不消耗 Token。
+  - **0-Token 前置拦截**：前后端双重校验空输入、超过 500 字与非法章节 / 非法细则，无效请求直接拦截不消耗 Token。
   - **严格章节红线 & 反套话拒答**：针对闲聊、非 C 语言（如 C++ / Python）、越级语法及“直接给我完整源码”等提示词注入自动拒答并清空输出字段。
-  - **后端二次防泄密校验**：非拒答响应的 `skeleton_code` 必须包含至少 2 处 `[空` 标记；若模型偶发直接吐出完整源码，后端强制拦截并自动切换备通道或返回安全提示，确保**零源码透传**。
+  - **后端二次防泄密校验**：非拒答响应的 `skeleton_code` 必须包含有效代码位置的 `[空` 标记（拒绝注释 / 字符串 / 宏 / 死分支 / 预处理假分支伪造）；若模型偶发直接吐出完整源码，后端强制拦截并自动切换备通道或返回安全提示，确保**零源码透传**。
+- **L1.5 零 Token C99 陷阱体检 + L2 可选本机编译器体检**
+  - 不依赖编译器即可对逐空答案做 C99 高频易错静态扫描（`=` 误写、`scanf` 漏 `&`、整除截断、`%` 格式串、括号与作用域等）。
+  - 本机装有 `gcc` / `clang` 时自动追加只读 `-std=c99 -fsyntax-only` 语法体检（头文件白名单、禁止 `_Pragma`/宏炸弹、`LC_ALL=C`、超时强杀进程树）；未安装时无缝跳过。
 - **主 / 备双通道防断路容错**
-  - 兼容 OpenAI 协议接口，单通道默认超时为 20 秒。主通道不可用时尝试已配置的备用通道。
+  - 兼容 OpenAI 协议接口，单通道默认超时为 20 秒（`LLM_TIMEOUT_SECONDS` 可调 1–120 秒）。主通道不可用时尝试已配置的备用通道。
 - **规则与代码解耦（热更新）**
   - 提示词 SOP、大纲白名单与 Few-shot 样例均以纯文本存放于 [`skills/`](./skills/)，后端每次请求实时读取；调优提示词**无需修改代码或重启服务**。
+- **本地优先的安全加固**
+  - 仅监听回环地址，校验 `Host`/`Origin` 拦截跨站 `/api/*` 请求，响应附带 CSP / `X-Content-Type-Options: nosniff` / `Referrer-Policy`；API 配置写入本机 `.env`（已 `.gitignore` 忽略），接口响应绝不下发明文密钥。
 - **暗色外观**
   - 可在设置面板切换顶部高光和毛玻璃效果。
 
@@ -74,31 +94,37 @@
 ```text
 C-graph-design/
 ├── backend/
-│   ├── main.py                 # FastAPI 后端（静态托管、校验、硬质量护栏、主备切换、Mock、V2.0 占位）
+│   ├── main.py                 # FastAPI 后端（静态托管、校验、硬质量护栏、L1.5/L2 体检、主备切换、Mock、安全中间件）
 │   ├── syllabus.py             # 《C语言程序设计（第4版）》第 2–12 章与可多选细则定义
-│   └── practice_cases.py       # 内置常见卡点 C99 练习题库
+│   ├── practice_cases.py       # 内置常见卡点 C99 练习题库（含确定性核查规则）
+│   └── textbook_exercises.py   # 33 道课本同构迁移习题（11 章均衡覆盖）
 ├── frontend/
-│   └── index.html              # 零构建单页前端工作台（4 步横向进度条 + 章节细则多选 + Mermaid 导图）
+│   └── index.html              # 零构建单页前端工作台（5 步步骤条 + 细则多选 + 行内填空核查 + 迁移 + 错题本，零 CDN）
 ├── skills/                     # 解耦的大脑规则层（支持实时热更新，无需重启服务）
 │   ├── SKILL.md                # 主系统指令、挖空红线、启发式导图规则与 7 字段 JSON 契约
 │   ├── syllabus_rules.md       # 何钦铭/颜晖第 4 版第 2–12 章累计语法白名单与细则规则
-│   └── examples.md             # 优质/劣质挖空对比样例与防越狱拒答 Few-shot 示例
+│   ├── examples.md             # 优质/劣质挖空对比样例与防越狱拒答 Few-shot 示例
+│   └── check_and_transfer.md   # 在线填空核查（CHECK）与同构迁移（TRANSFER）提示词
 ├── assets/
 │   ├── generate_icon.py        # 1024px 超采样应用图标生成脚本
 │   ├── app_icon.png            # 512px PNG 应用图标
 │   ├── app_icon.ico            # Windows 多尺寸 ICO 图标（16~256px）
-│   ├── mermaid.min.js          # 本地导图组件
-│   └── mermaid.LICENSE.txt     # Mermaid 许可
+│   ├── mermaid.min.js          # 本地导图组件（含 .LICENSE.txt）
+│   ├── tailwind.min.js         # 本地样式运行时（含 .LICENSE.txt）
+│   └── highlight.min.js        # 本地代码高亮（含 .LICENSE.txt）
 ├── scripts/
-│   ├── verify_v05.py           # 离线全链路与硬质量校验自检，--live / --textbook 提供真实模型回归
-│   ├── build_exe.ps1           # Windows 单文件构建
-│   └── package_release.ps1    # Release 打包、冒烟校验与 SHA-256
+│   ├── verify_v05.py           # 离线全链路契约与硬质量自检（43 项），--live / --textbook 提供真实模型回归
+│   ├── verify_stability.py     # 全链路稳定性、故障注入与安全回归门禁（130 项，Suites A–H）
+│   ├── benchmark_stability.py  # 多轮采样稳定性压测与 Prompt 防漂移对比（quick / textbook12 / full33）
+│   ├── build_exe.ps1           # Windows 单文件 .exe 构建（PyInstaller）
+│   └── package_release.ps1     # Release 打包、独立 .exe 与便携 ZIP 冒烟校验、SHA-256
 ├── docs/
 │   └── preview.png             # 界面预览截图
 ├── .github/workflows/
-│   └── ci.yml                  # GitHub Actions 离线契约与防泄密 CI
+│   ├── ci.yml                  # GitHub Actions 离线契约、稳定性门禁与 Mock 压测 CI
+│   └── release.yml             # 打 v* tag 触发 Windows 发行包构建与 GitHub Release 发布
 ├── launcher.py                 # Windows 桌面一键启动器入口（防多开复用 + 自动避让端口）
-├── .env.example                # 环境变量配置模板（主/备通道与 Mock 开关）
+├── .env.example                # 环境变量配置模板（主/备通道、超时与 Mock 开关）
 ├── requirements.txt            # 核心运行依赖
 ├── requirements-dev.txt        # 测试与桌面打包可选依赖
 ├── LICENSE                     # Apache-2.0 开源协议
@@ -109,9 +135,9 @@ C-graph-design/
 
 ## 快速开始
 
-### 方式一：直接下载桌面版（推荐 · 免安装 Python）
+### 方式一：直接下载桌面版（推荐 · 仅 Windows · 免安装 Python）
 
-无需配置开发环境，直接前往 **[GitHub Releases 最新版本页面](https://github.com/Dieci-Faust/C-graph-design/releases/latest)** 下载 Windows 发行包：
+无需配置开发环境，直接前往 **[GitHub Releases 最新版本页面](https://github.com/Dieci-Faust/C-graph-design/releases/latest)** 下载 Windows x64 发行包：
 
 - **便携完整包（推荐）**：下载 `C-Scaffold-*-windows-x64.zip`，解压后双击 `C语起手式.exe` 即可启动（自带 `.env.example` 与可热编辑的 `skills/` 目录）。
 - **单文件体验版**：下载 `C-Scaffold-*-windows-x64.exe`，双击直接运行（内置免费公共 AI 通道，亦可在界面右上角 **「API 接入」** 一键切换智谱 / 硅基流动 / DeepSeek / Ollama）。
@@ -121,6 +147,8 @@ C-graph-design/
 ---
 
 ### 方式二：源码运行（开发调试 / macOS & Linux）
+
+> macOS 与 Linux 与 Windows 共用同一份源码，目前不提供预编译桌面包；固定监听 `127.0.0.1` 回环地址。
 
 #### 1. 克隆项目并安装依赖
 
@@ -148,44 +176,76 @@ python -m venv .venv
 
 #### 3. 启动本地服务
 
-```powershell
-# 直接启动（默认使用免 Key 免费通道或你已保存的 .env 配置）
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+- **Windows (PowerShell)**：
+  ```powershell
+  # 直接启动（默认使用免 Key 免费通道或你已保存的 .env 配置）
+  .\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 
-# 启动本地样题演示模式
-$env:MOCK_MODE="true"; .\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
-```
+  # 启动离线演示模式（Mock，零 Token）
+  $env:MOCK_MODE="true"; .\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+  ```
+- **macOS / Linux (bash / zsh)**：
+  ```bash
+  # 直接启动
+  python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+
+  # 启动离线演示模式（Mock，零 Token）
+  MOCK_MODE=true python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+  ```
 
 启动后在浏览器访问：**http://127.0.0.1:8000**
 
-#### 4. 可选：本地自行打包 Windows `.exe`
+#### 4. 可选：本地自行打包 Windows `.exe`（仅 Windows）
 
 若需本地重新生成双击即用的桌面安装包（支持防多开自动复用、8000–8020 端口自动避让与外部 `skills/` 热读取）：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\scripts\build_exe.ps1
+# 或一键生成 Release 包（独立 .exe + 便携 ZIP + SHA256SUMS + 冒烟校验）
+.\scripts\package_release.ps1 -Version "v0.7.0"
 ```
 
-> 打包产物 `C语起手式.exe` 默认被 `.gitignore` 忽略，统一通过 [GitHub Releases](https://github.com/Dieci-Faust/C-graph-design/releases) 分发。
+> 打包产物 `C语起手式.exe` 默认被 `.gitignore` 忽略，统一通过 [GitHub Releases](https://github.com/Dieci-Faust/C-graph-design/releases) 分发。推送到 `main` 分支会触发 CI，推送 `v*` tag 会触发 Release 流水线（`windows-latest`）。
 
 ---
 
 ## 自动化测试
 
-项目内置 [`scripts/verify_v05.py`](./scripts/verify_v05.py)，提供两种验证模式：
+项目内置多套离线验证与压测脚本，**无需 API Key 即可全绿**：
 
 ```powershell
-# 1. 离线全链路契约、硬质量校验与 UI 自检（无需 API Key；CI 每次推送自动执行）
-#    覆盖：静态托管、0-Token 拦截、7 字段契约、硬校验（引号内挖空/return 0/函数体/锦囊对齐）、失败分类与自动纠错重试
+# 1. 基础契约与 UI 自检（43 项，无需 API Key；CI 每次推送自动执行）
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_v05.py
 
-# 2. 真实大模型 6 条标准用例实测（3 正常 + 3 异常，需先配置 .env 且 MOCK_MODE=false）
-.\.venv\Scripts\python.exe -X utf8 scripts\verify_v05.py --live
+# 2. 全链路稳定性、故障注入与安全回归门禁（130 项，Suites A–H）
+.\.venv\Scripts\python.exe -X utf8 scripts\verify_stability.py
 
-# 3. 教材目录 10 题 + 2 护栏回归基准（建议配置智谱 glm-4-flash / DeepSeek 等无限频通道后运行）
+# 3. 离线演练压测（零 Token，验证压测与报表链路）
+.\.venv\Scripts\python.exe -X utf8 scripts\benchmark_stability.py --suite quick --runs 3 --mock
+
+# 4. 真实模型压测（需先配置 .env 且 MOCK_MODE=false；--compare 做 Prompt 防漂移对比）
+.\.venv\Scripts\python.exe -X utf8 scripts\benchmark_stability.py --suite textbook12 --runs 3 --cooldown 0.5 --tag zhipu_base
+.\.venv\Scripts\python.exe -X utf8 scripts\benchmark_stability.py --suite textbook12 --runs 3 --cooldown 0.5 --compare reports\<base>.json --fail-on-regression
+
+# 5. 真实大模型标准用例回归（需先配置 .env 且 MOCK_MODE=false）
+.\.venv\Scripts\python.exe -X utf8 scripts\verify_v05.py --live
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_v05.py --textbook
 ```
+
+**macOS / Linux (bash / zsh)** 对应命令：
+
+```bash
+source .venv/bin/activate
+python -X utf8 scripts/verify_v05.py
+python -X utf8 scripts/verify_stability.py
+python -X utf8 scripts/benchmark_stability.py --suite quick --runs 1 --mock
+
+# 启动服务（Mock 演示）
+MOCK_MODE=true python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+> 说明：`verify_v05.py` 与 `verify_stability.py` 是离线契约 / 稳定性门禁；真实模型的 Pass@1 / Pass@2 / 延迟数据请以 `benchmark_stability.py` 在 `reports/` 下生成的采样报告为准（`reports/` 已被 `.gitignore` 忽略）。
 
 ---
 
@@ -193,14 +253,15 @@ $env:MOCK_MODE="true"; .\.venv\Scripts\python.exe -m uvicorn backend.main:app --
 
 | 方法与路径 | 说明 |
 | :--- | :--- |
-| `GET /` | 托管前端工作台 [`frontend/index.html`](./frontend/index.html) |
+| `GET /` | 托管前端工作台 [`frontend/index.html`](./frontend/index.html)（附带 CSP 等安全响应头） |
 | `GET /api/health` | 健康检查（返回服务版本、Mock 状态、当前通道标签、已配置通道列表及 `skills` 就绪态） |
 | `GET /api/config` | 返回脱敏后的模型 API 配置与内置免费服务商预设（绝不下发明文密钥） |
 | `POST /api/config` | 界面保存 / 切换模型 API 配置或一键恢复免费默认通道（热生效并写入本机 `.env`） |
 | `POST /api/config/test` | 轻量测试目标 OpenAI 兼容通道连通性与延迟 |
-| `GET /api/chapters` | 获取大一 C99 合法章节列表与最大输入字数限制 |
+| `GET /api/chapters` | 获取大一 C99 合法章节列表（11 大章 + 每章细则）与最大输入字数限制 |
+| `GET /api/practice-cases` | 获取内置常见卡点练习题库（确定性核查） |
 | `POST /api/scaffold` | 核心思维脚手架生成接口，返回严格 7 字段 JSON，并通过响应头 `X-Provider-Used` 透出实际命中通道 |
-| `POST /api/check` | Web 端在线填空提交核查接口（L1 静态预检 + L2 可选本机 `gcc -fsyntax-only` + L3 内置规则/AI 苏格拉底反例诊断） |
+| `POST /api/check` | 在线填空提交核查接口（L1 静态预检 + L1.5 C99 陷阱扫描 + L2 可选本机 `gcc -fsyntax-only` + L3 内置规则/AI 苏格拉底反例诊断） |
 | `POST /api/transfer` | 延申学习法同构迁移出题接口，支持 `课本习题` / `AI 出题` 双模式可控切换（免费公共通道默认课本习题，其他模型默认 AI 出题） |
 | `POST /api/v2/syntax-check` | V2.0 预留扩展占位接口（当前返回 `501`，不执行编译命令） |
 
@@ -208,15 +269,16 @@ $env:MOCK_MODE="true"; .\.venv\Scripts\python.exe -m uvicorn backend.main:app --
 
 ## 团队协作与迭代路线
 
-- **非代码成员调优提示词**：直接修改 [`skills/SKILL.md`](./skills/SKILL.md)、[`skills/syllabus_rules.md`](./skills/syllabus_rules.md)、[`skills/examples.md`](./skills/examples.md)，保存后**下一次请求立即生效**，无需重启后端或重新打包 `.exe`。
+- **非代码成员调优提示词**：直接修改 [`skills/SKILL.md`](./skills/SKILL.md)、[`skills/syllabus_rules.md`](./skills/syllabus_rules.md)、[`skills/examples.md`](./skills/examples.md)、[`skills/check_and_transfer.md`](./skills/check_and_transfer.md)，保存后**下一次请求立即生效**，无需重启后端或重新打包 `.exe`。
 - **迭代计划**
   - [x] **V0.5 可行性原型**：全链路 7 字段契约、0-Token 拦截、主备双通道防断路、二次防泄密与离线 Mock 演示
   - [x] **M1 交互与启发式升级**：接入真实 DeepSeek、启发式 `[思考空X]` 导图卡片引擎、Linear 暗色工作台与中文字体排版精修
+  - [x] **V0.6 工作台与离线资源**：零 CDN 离线资源、L1.5 C99 陷阱扫描、错题本与 5 步学习闭环
+  - [x] **V0.7 在线核查与同构迁移**：细则裁剪 + 在线填空核查 + 双模式同构迁移（33 道课本习题）+ 安全加固 + 130 项稳定性门禁
   - [ ] **M1+ 题库回归**：扩充 15–20 道大一高频 C99 真题与越狱对抗测试集，迭代规则准确率
-  - [ ] **M2（V2.0 规划）**：基于 `POST /api/v2/syntax-check` 扩展在线填空与本地 `gcc -fsyntax-only` 只读语法体检
 
 ---
 
 ## 开源协议
 
-本项目基于 [Apache License 2.0](./LICENSE) 开源。内置 Mermaid 采用 [MIT 许可](./assets/mermaid.LICENSE.txt)。
+本项目基于 [Apache License 2.0](./LICENSE) 开源。内置 Mermaid、Tailwind CSS、Highlight.js 采用各自随附的许可文件（见 [`assets/`](./assets/)）。

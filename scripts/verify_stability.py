@@ -7,6 +7,9 @@ C语起手式（C-Scaffold）全链路确定性回归与故障注入门禁（离
   Suite C — 硬质量校验与防泄密对抗矩阵（引号内挖空、C++ 混入、return 0、纯提示 printf、缺函数体、编号错位、拒答强清空）
   Suite D — 3 道高频卡点内置练习的「等价写法放行 + 典型陷阱反例拦截」核查矩阵
   Suite E — skills/*.md 规则文件与 33 道第 4 版课本习题库静态健康门禁
+  Suite F — L1.5 C99 常见陷阱 0-Token 静态扫描矩阵 + 错题本/复盘导出前端门禁
+  Suite G — P0 审计缺陷回归门禁（资源回退 / 核查严审 / 连接释放 / 打包契约）
+  Suite H — 红队 3 轮安全、防泄密与回归防线
 
 用法：
   .venv\\Scripts\\python.exe -X utf8 scripts/verify_stability.py
@@ -16,6 +19,8 @@ C语起手式（C-Scaffold）全链路确定性回归与故障注入门禁（离
 from __future__ import annotations
 
 import argparse
+import inspect
+import ipaddress
 import json
 import os
 import re
@@ -33,7 +38,7 @@ from backend import main as app_module  # noqa: E402
 from backend.syllabus import CHAPTER_DEFINITIONS, VALID_CHAPTERS  # noqa: E402
 from backend.textbook_exercises import TEXTBOOK_EXERCISES  # noqa: E402
 
-client = TestClient(app_module.app)
+client = TestClient(app_module.app, base_url="http://127.0.0.1")
 
 EXPECTED_SCAFFOLD_KEYS = {
     "rejected",
@@ -1204,6 +1209,502 @@ def run_suite_f(runner: SuiteRunner) -> None:
     )
 
 
+def run_suite_g(runner: SuiteRunner) -> None:
+    print("\n--- Suite G: P0 审计缺陷回归门禁（资源回退 / 核查严审 / 连接释放 / 打包契约） ---")
+
+    import asyncio
+    import tempfile
+    from types import SimpleNamespace
+
+    # G01: 外部 skills/ 仅含部分文件（缺 check_and_transfer.md）时按单文件回退 BUNDLE_DIR
+    with tempfile.TemporaryDirectory() as tmp_app, tempfile.TemporaryDirectory() as tmp_bundle:
+        app_skills = Path(tmp_app) / "skills"
+        bundle_skills = Path(tmp_bundle) / "skills"
+        app_skills.mkdir(parents=True)
+        bundle_skills.mkdir(parents=True)
+        (app_skills / "syllabus_rules.md").write_text("APP_SYLLABUS_CUSTOM", encoding="utf-8")
+        (bundle_skills / "syllabus_rules.md").write_text("BUNDLE_SYLLABUS", encoding="utf-8")
+        (bundle_skills / "check_and_transfer.md").write_text("BUNDLE_CHECK_TRANSFER", encoding="utf-8")
+        with patch.object(app_module, "APP_DIR", Path(tmp_app)), patch.object(
+            app_module, "BUNDLE_DIR", Path(tmp_bundle)
+        ):
+            prompt = app_module.load_check_transfer_prompt()
+            runner.check(
+                "G",
+                "G01",
+                "单文件资源回退：外部 skills/ 缺 check_and_transfer.md 时回退内置且保留外部覆盖",
+                "APP_SYLLABUS_CUSTOM" in prompt and "BUNDLE_CHECK_TRANSFER" in prompt,
+            )
+
+    # G02: health_check 缺 check_and_transfer.md 时准确报告 skills_ready=False
+    with tempfile.TemporaryDirectory() as tmp_app, tempfile.TemporaryDirectory() as tmp_bundle:
+        app_skills = Path(tmp_app) / "skills"
+        app_skills.mkdir(parents=True)
+        for name in app_module.SKILL_FILES:
+            (app_skills / name).write_text("ok", encoding="utf-8")
+        with patch.object(app_module, "APP_DIR", Path(tmp_app)), patch.object(
+            app_module, "BUNDLE_DIR", Path(tmp_bundle)
+        ):
+            h = client.get("/api/health").json()
+            runner.check(
+                "G",
+                "G02",
+                "健康检查精度：缺少 check_and_transfer.md 时 skills_ready 为 False",
+                h.get("skills_ready") is False,
+            )
+
+    # G03: call_provider_for_check 漏评某个空位必须判 retry 且 all_passed=False
+    class _FakeCompletions:
+        async def create(self, **_kwargs: Any) -> Any:
+            payload = json.dumps(
+                {
+                    "all_passed": True,
+                    "summary": "空 1 正确",
+                    "items": [{"id": 1, "status": "pass", "feedback": "逻辑正确", "counterexample": ""}],
+                },
+                ensure_ascii=False,
+            )
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=payload))])
+
+    class _FakeAsyncOpenAI:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.chat = SimpleNamespace(completions=_FakeCompletions())
+
+        async def __aenter__(self) -> "_FakeAsyncOpenAI":
+            return self
+
+        async def __aexit__(self, *_exc: Any) -> None:
+            return None
+
+    fake_p = app_module.ProviderConfig("primary", "k-test", "https://api.deepseek.com", "deepseek-chat")
+    with patch.object(app_module, "AsyncOpenAI", _FakeAsyncOpenAI):
+        all_ok, _summary, items = asyncio.run(
+            app_module.call_provider_for_check(
+                provider=fake_p,
+                system_prompt="sys",
+                chapter="第4章 循环结构",
+                selected_topics=[{"id": "4.1", "label": "while"}],
+                excluded_topics=[],
+                problem="测试",
+                skeleton_code="int a=/* [空1: a] */ ______; int b=/* [空2: b] */ ______;",
+                blank_ids=[1, 2],
+                answers={1: "1", 2: "2"},
+                filled_code="int a=1; int b=2;",
+                compiler_diagnostics=[],
+                timeout_seconds=5.0,
+            )
+        )
+    item2 = next((it for it in items if it.id == 2), None)
+    runner.check(
+        "G",
+        "G03",
+        "核查防漏判：模型漏评空位强制标 retry 且 all_passed=False",
+        all_ok is False and item2 is not None and item2.status == "retry",
+        f"all_passed={all_ok}, item2_status={item2.status if item2 else None}",
+    )
+
+    # G04: 细则裁剪或骨架被替换的内置题绝不能误送进 practice-rule
+    c0 = app_module.PRACTICE_CASES[0]
+    custom_skel = c0["skeleton_code"].replace("station", "code_num")
+    with patch.dict(os.environ, {"MOCK_MODE": "true"}):
+        r_diff_skel = client.post(
+            "/api/check",
+            json={
+                "chapter": c0["chapter"],
+                "problem": c0["problem"],
+                "skeleton_code": custom_skel,
+                "answers": {"1": "read_count != 1", "2": '" %c"', "3": "confirm == 'Y'"},
+            },
+        )
+        r_missing_topic = client.post(
+            "/api/check",
+            json={
+                "chapter": c0["chapter"],
+                "selected_topics": ["6.1"],
+                "problem": c0["problem"],
+                "skeleton_code": c0["skeleton_code"],
+                "answers": {"1": "read_count != 1", "2": '" %c"', "3": "confirm == 'Y'"},
+            },
+        )
+    runner.check(
+        "G",
+        "G04",
+        "核查匹配护栏：内置题骨架不同或缺少必备细则时不走 practice-rule",
+        r_diff_skel.json().get("check_source") != "practice-rule"
+        and r_missing_topic.json().get("check_source") != "practice-rule",
+        f"diff={r_diff_skel.json().get('check_source')}, missing_topic={r_missing_topic.json().get('check_source')}",
+    )
+
+    # G05: L1.5 静态拦截触发时不白 fork 本地 gcc/clang
+    skel_pit = (
+        "#include <stdio.h>\nint main(void) {\n"
+        "    int x = 0;\n    if (/* [空1: 判断] */ ______) { x = 1; }\n"
+        "    int y = /* [空2: 值] */ ______;\n    return 0;\n}\n"
+    )
+    with patch.object(app_module, "_run_local_c_syntax_check", side_effect=AssertionError("L1.5 不应调用 gcc")):
+        r_pit = client.post(
+            "/api/check",
+            json={
+                "chapter": "第3章 分支结构",
+                "problem": "自定义判断",
+                "skeleton_code": skel_pit,
+                "answers": {"1": "x = 1", "2": "2"},
+            },
+        )
+    runner.check(
+        "G",
+        "G05",
+        "L2 编译器按需调用：L1.5 命中陷阱时零 gcc 子进程开销",
+        r_pit.status_code == 200 and r_pit.json().get("check_source") == "precheck",
+    )
+
+    # G06: L2 编译器报明确 error: 时阻止 practice-rule 与 mock 误判 all_passed=True
+    with patch.object(
+        app_module,
+        "_run_local_c_syntax_check",
+        return_value=(True, "gcc", ["<stdin>:10:5: error: expected ';' before 'return'"]),
+    ):
+        r_pr_err = client.post(
+            "/api/check",
+            json={
+                "chapter": c0["chapter"],
+                "problem": c0["problem"],
+                "skeleton_code": c0["skeleton_code"],
+                "answers": {"1": "read_count != 1", "2": '" %c"', "3": "confirm == 'Y'"},
+            },
+        )
+        with patch.dict(os.environ, {"MOCK_MODE": "true"}):
+            r_mk_err = client.post(
+                "/api/check",
+                json={
+                    "chapter": "第4章 循环结构",
+                    "problem": "求 1 到 n 的偶数之和",
+                    "skeleton_code": app_module.build_mock_response("第4章 循环结构", "求偶数和").skeleton_code,
+                    "answers": {"1": "i <= n", "2": "i % 2 == 0", "3": "sum += i"},
+                },
+            )
+    runner.check(
+        "G",
+        "G06",
+        "编译器报错护栏：gcc 返回 error: 时阻止 practice-rule/mock 判 all_passed=True",
+        r_pr_err.json().get("all_passed") is False and r_mk_err.json().get("all_passed") is False,
+        f"practice={r_pr_err.json().get('all_passed')}, mock={r_mk_err.json().get('all_passed')}",
+    )
+
+    # G07: _persist_env_updates 绝不写到 APP_DIR.parent/.env
+    with tempfile.TemporaryDirectory() as parent_tmp:
+        child_dir = Path(parent_tmp) / "dist"
+        child_dir.mkdir()
+        parent_env = Path(parent_tmp) / ".env"
+        parent_env.write_text("PRIMARY_MODEL=DO_NOT_TOUCH\n", encoding="utf-8")
+        with patch.object(app_module, "APP_DIR", child_dir), patch.dict(os.environ, {}, clear=False):
+            written = app_module._persist_env_updates({"MOCK_MODE": "true"})
+            runner.check(
+                "G",
+                "G07",
+                "配置持久化隔离：_persist_env_updates 仅写 APP_DIR/.env 不污染父目录",
+                written == child_dir / ".env"
+                and (child_dir / ".env").is_file()
+                and parent_env.read_text(encoding="utf-8").strip() == "PRIMARY_MODEL=DO_NOT_TOUCH",
+            )
+
+    # G08: 后端所有 AsyncOpenAI 实例化均使用 async with 管理连接池
+    main_src = (ROOT_DIR / "backend" / "main.py").read_text(encoding="utf-8")
+    total_ctor = len(re.findall(r"\bAsyncOpenAI\s*\(", main_src))
+    ctx_ctor = len(re.findall(r"async\s+with\s+AsyncOpenAI\s*\(", main_src))
+    runner.check(
+        "G",
+        "G08",
+        "连接池防泄漏：backend/main.py 全部 AsyncOpenAI 均经 async with 释放",
+        total_ctor >= 4 and total_ctor == ctx_ctor,
+        f"async_with={ctx_ctor}/{total_ctor}",
+    )
+
+    # G09: package_release.ps1 包含完整资源、正确章节名、稳定性门禁与 ZIP 解压冒烟
+    pkg_src = (ROOT_DIR / "scripts" / "package_release.ps1").read_text(encoding="utf-8")
+    runner.check(
+        "G",
+        "G09",
+        "打包脚本完整性：含 check_and_transfer.md、全部 LICENSE、第4章、verify_stability.py 与 ZIP 冒烟",
+        "check_and_transfer.md" in pkg_src
+        and "tailwind.LICENSE.txt" in pkg_src
+        and "highlight.LICENSE.txt" in pkg_src
+        and "第4章 循环结构" in pkg_src
+        and "verify_stability.py" in pkg_src
+        and "/api/check" in pkg_src
+        and "/api/transfer" in pkg_src,
+    )
+
+    # G10: 前端词法占位符替换与错题本空态同构迁移保护
+    idx_src = client.get("/").text
+    runner.check(
+        "G",
+        "G10",
+        "前端健壮性：词法级空位扫描防引号/注释误插 input，且错题本支持 transfer-only-mode",
+        "extractLexicalBlankSlots" in idx_src
+        and "transfer-only-mode" in idx_src
+        and "transfer-only-banner" in idx_src,
+    )
+
+
+def run_suite_h(runner: SuiteRunner) -> None:
+    print("\n--- Suite H: 红队 3 轮安全、防泄密与回归防线 ---")
+
+    # H01: 首页安全响应头
+    r_idx = client.get("/")
+    runner.check(
+        "H",
+        "H01",
+        "安全响应头：GET / 返回 CSP、X-Content-Type-Options: nosniff 与 Referrer-Policy: no-referrer",
+        r_idx.status_code == 200
+        and bool(r_idx.headers.get("content-security-policy"))
+        and r_idx.headers.get("x-content-type-options", "").lower() == "nosniff"
+        and r_idx.headers.get("referrer-policy", "").lower() == "no-referrer",
+        f"HTTP {r_idx.status_code}, csp={'yes' if r_idx.headers.get('content-security-policy') else 'no'}",
+    )
+
+    # H02: 422 校验错误剥离 input，绝不回显超长敏感信息
+    leaked_secret = "sk-redteam-secret-" + "X" * 600
+    r_422 = client.post(
+        "/api/config",
+        json={"base_url": "https://api.deepseek.com", "model": "deepseek-chat", "api_key": leaked_secret},
+    )
+    b_422 = r_422.json()
+    details_422 = b_422.get("detail") if isinstance(b_422.get("detail"), list) else []
+    runner.check(
+        "H",
+        "H02",
+        "422 脱敏：RequestValidationError 剥离 input 字段且不回显敏感请求体",
+        r_422.status_code == 422
+        and b_422.get("error") == "VALIDATION_ERROR"
+        and "sk-redteam-secret-" not in r_422.text
+        and all(isinstance(item, dict) and "input" not in item for item in details_422),
+        f"HTTP {r_422.status_code}, error={b_422.get('error')}",
+    )
+
+    # H03: Host / Origin / Sec-Fetch-Site 护栏与顶层跨站 GET / 导航放行
+    r_bad_host = client.get("/api/health", headers={"Host": "evil.example"})
+    r_bad_origin_port = client.get("/api/health", headers={"Origin": "http://127.0.0.1:9999"})
+    r_bad_origin_host = client.get("/api/health", headers={"Origin": "http://localhost"})
+    r_bad_sfs = client.get("/api/health", headers={"Sec-Fetch-Site": "cross-site"})
+    r_top_nav = client.get(
+        "/",
+        headers={
+            "Sec-Fetch-Site": "cross-site",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Dest": "document",
+        },
+    )
+    runner.check(
+        "H",
+        "H03",
+        "回环隔离：拦截异常 Host/Origin 与 /api/* 跨站请求，放行顶层 GET / 文档导航",
+        r_bad_host.status_code == 403
+        and r_bad_origin_port.status_code == 403
+        and r_bad_origin_host.status_code == 403
+        and r_bad_sfs.status_code == 403
+        and r_top_nav.status_code == 200,
+        f"host={r_bad_host.status_code}, orig_p={r_bad_origin_port.status_code}, "
+        f"orig_h={r_bad_origin_host.status_code}, api_sfs={r_bad_sfs.status_code}, nav={r_top_nav.status_code}",
+    )
+
+    # H04: 编译前沙盒校验（注释劈裂指令、垂直制表符、_Pragma、单宏指数炸弹拦截 + 合法链式常量宏放行）
+    h04_bad_cases = {
+        "comment_split_inc": "#/*\n*/include <unistd.h>\nint main(void){return 0;}",
+        "comment_inc_path": '#/* */include "/etc/passwd"\nint main(void){return 0;}',
+        "vtab_inc_path": '\v#include "/etc/passwd"\nint main(void){return 0;}',
+        "pragma_op": '_Pragma("GCC optimize(\\"O0\\")")\nint main(void){return 0;}',
+        "exp_macro_bomb": (
+            "#define E(x) ((x) + (x))\n"
+            "int main(void){return E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(1))))))))))))))));}"
+        ),
+    }
+    h04_missed = [name for name, src in h04_bad_cases.items() if app_module._validate_code_for_compiler(src)[0]]
+    h04_good_ok, h04_good_reason = app_module._validate_code_for_compiler(
+        "#define M 10\n#define N (M + 1)\nint main(void){return N;}"
+    )
+    runner.check(
+        "H",
+        "H04",
+        "编译沙盒：拦截注释劈裂 include/\\v#include/_Pragma/单宏指数炸弹，放行 #define N (M+1)",
+        not h04_missed and h04_good_ok,
+        f"missed={h04_missed}, good_ok={h04_good_ok}" + (f" ({h04_good_reason})" if not h04_good_ok else ""),
+    )
+
+    # H05: C++ / 不安全检测（注释劈裂头文件、多行原始字符串伪造 stdbool.h + 合法标识防误杀）
+    h05_split_iostream = app_module._find_forbidden_cpp_or_unsafe(
+        "#/*\n*/include <iostream>\nint main(void){return 0;}"
+    )
+    h05_fake_stdbool = app_module._find_forbidden_cpp_or_unsafe(
+        'const char *s = "\n#include <stdbool.h>\n";\nint main(void){bool ok = true; return ok;}'
+    )
+    h05_good_sys = app_module._find_forbidden_cpp_or_unsafe(
+        "int main(void){int system_status = 0; return system_status;}",
+        check_standalone_ref=True,
+    )
+    h05_good_bitand = app_module._find_forbidden_cpp_or_unsafe(
+        "int main(void){int cur_t = 3, mask = 1; return cur_t & mask;}",
+        check_standalone_ref=True,
+    )
+    runner.check(
+        "H",
+        "H05",
+        "语法禁令：拦截 #/*\\n*/include <iostream> 与多行串伪造 stdbool.h，放行 system_status 与 cur_t & mask",
+        h05_split_iostream is not None
+        and h05_fake_stdbool is not None
+        and h05_good_sys is None
+        and h05_good_bitand is None,
+        f"split={bool(h05_split_iostream)}, fake_bool={bool(h05_fake_stdbool)}, "
+        f"sys_ok={h05_good_sys is None}, bitand_ok={h05_good_bitand is None}",
+    )
+
+    # H06: 禁止在空位注释说明中夹带 */ ... /* 走私代码
+    smuggled_blank = "/* [空1: foo */ foo(1) /* bar] */ ______"
+    runner.check(
+        "H",
+        "H06",
+        "空位正则防走私：_BLANK_PLACEHOLDER_RE 拒绝含 */ ... /* 的伪装空位注释",
+        app_module._BLANK_PLACEHOLDER_RE.search(smuggled_blank) is None,
+    )
+
+    # H07: 预处理整型常量表达式求值精度与嵌套括号
+    v_0 = app_module._eval_pp_const_expr("((0))")
+    v_1 = app_module._eval_pp_const_expr("((1))")
+    v_big = app_module._eval_pp_const_expr("9007199254740993 / 1")
+    runner.check(
+        "H",
+        "H07",
+        "预处理常量求值：((0))==0、((1))==1 且大整数除法零浮点精度丢失",
+        v_0 == 0 and v_1 == 1 and v_big == 9007199254740993,
+        f"((0))={v_0}, ((1))={v_1}, big={v_big}",
+    )
+
+    # H08: 深层嵌套 JSON 抛 ValueError（绝不栈溢出 RecursionError）
+    deep_json = '{"a":' * 3000 + "1" + "}" * 3000
+    h08_outcome = "no_error"
+    try:
+        app_module._extract_json_payload(deep_json)
+    except RecursionError:
+        h08_outcome = "RecursionError"
+    except ValueError:
+        h08_outcome = "ValueError"
+    except Exception as exc:  # noqa: BLE001
+        h08_outcome = type(exc).__name__
+    runner.check(
+        "H",
+        "H08",
+        "JSON 解析防 DoS：3000 层嵌套 JSON 抛出 ValueError 而非 RecursionError",
+        h08_outcome == "ValueError",
+        f"raised={h08_outcome}",
+    )
+
+    # H09: SSRF IP 封禁覆盖 NAT64 / IPv4-compatible / 云元数据，并放行全部 5 个内置预设 URL
+    blocked_ips = ("64:ff9b::127.0.0.1", "::127.0.0.1", "100.100.100.200", "fd00:ec2::254")
+    unblocked = [addr for addr in blocked_ips if not app_module._is_blocked_ip(ipaddress.ip_address(addr))]
+    preset_urls = [p["base_url"] for p in app_module.PROVIDER_PRESETS if p.get("base_url")]
+    rejected_presets = [url for url in preset_urls if not app_module._validate_base_url(url)[0]]
+    runner.check(
+        "H",
+        "H09",
+        "SSRF 防线：封禁 64:ff9b::127.0.0.1 / ::127.0.0.1 / 100.100.100.200 / fd00:ec2::254 且放行 5 个预设",
+        not unblocked and len(preset_urls) == 5 and not rejected_presets,
+        f"unblocked={unblocked}, presets={len(preset_urls)}, rejected_presets={rejected_presets}",
+    )
+
+    # H10: 控制上下文线性性能 + 比较括号内函数调用赋值拦截 + 移位运算符防绕过
+    heavy_skel = "if (" * 3900 + " ".join(f"__SCAFFOLD_BLANK_{i}__" for i in range(1, 11))
+    t_h10 = time.perf_counter()
+    for _bid in range(1, 11):
+        app_module._find_blank_control_context(heavy_skel, _bid)
+    h10_ms = (time.perf_counter() - t_h10) * 1000.0
+    h10_call_assign = app_module._detect_c99_static_pitfall(
+        "int main(void){int a=0; if ((/* [空1] */ ______) == 0) {} return 0;}",
+        1,
+        "f(a = 1)",
+    )
+    h10_shifts = [
+        expr
+        for expr in ("(a = 1) << 2", "(a = 1) >> 2", "1 << (a = 1)", "1 >> (a = 1)")
+        if not app_module._has_unparenthesized_condition_assignment(expr)
+    ]
+    runner.check(
+        "H",
+        "H10",
+        "静态分析健壮性：3900 层 if 扫描 <200ms、拦截 ((空))==0 内 f(a=1)、<</>> 不绕过 =",
+        h10_ms < 200.0 and h10_call_assign is not None and not h10_shifts,
+        f"elapsed={h10_ms:.1f}ms, call_assign={h10_call_assign is not None}, shift_bypass={h10_shifts}",
+    )
+
+    # H11: 编译器 error 判定不误伤 warning: error: x
+    err_warn = app_module._has_compiler_errors(["warning: error: x"])
+    err_real = app_module._has_compiler_errors(["<stdin>:1:1: error: x"])
+    runner.check(
+        "H",
+        "H11",
+        "编译器诊断判定：warning: error: x 不误判为错误，<stdin>:1:1: error: x 正常识别",
+        err_warn is False and err_real is True,
+        f"warn={err_warn}, real={err_real}",
+    )
+
+    # H12: 前端安全与契约防线
+    idx_src = r_idx.text
+    ssb_start = idx_src.find("function sanitizeStyleBlock(")
+    ssb_end = idx_src.find("\n    function ", ssb_start + 1) if ssb_start != -1 else -1
+    ssb_body = idx_src[ssb_start:ssb_end] if ssb_start != -1 and ssb_end != -1 else ""
+    ssb_ok = bool(ssb_body) and r"[\\<>@]" not in ssb_body and ">+~" in ssb_body
+
+    blf_start = idx_src.find("function buildLinearFlowchartSource(")
+    blf_end = idx_src.find("function enhanceFlowchartSvg(", blf_start) if blf_start != -1 else -1
+    blf_body = idx_src[blf_start:blf_end] if blf_start != -1 and blf_end != -1 else ""
+    blf_ok = (
+        bool(blf_body)
+        and blf_body.count("transformed = transformed.replace(") <= 1
+        and "decisionIds.add" in blf_body
+    )
+
+    max_titles_ok = "MAX_SEEN_TRANSFER_TITLES = 30" in idx_src
+    maxlength_ok = 'maxlength="500"' in idx_src
+    no_inline_onerror_ok = not re.search(r"\bonerror\s*=\s*['\"]", idx_src, flags=re.IGNORECASE)
+    runner.check(
+        "H",
+        "H12",
+        "前端防线：sanitizeStyleBlock 允许 >+~、流程图单遍菱形处理、标题上限 30、maxlength=500、无内联 onerror=",
+        ssb_ok and blf_ok and max_titles_ok and maxlength_ok and no_inline_onerror_ok,
+        f"ssb={ssb_ok}, blf={blf_ok}, max_titles={max_titles_ok}, maxlength={maxlength_ok}, no_onerror={no_inline_onerror_ok}",
+    )
+
+    # H13: 依赖声明与习题关键字修正
+    req_text = (ROOT_DIR / "requirements.txt").read_text(encoding="utf-8")
+    has_httpx = bool(re.search(r"(?im)^httpx(?:\[[^\]]+\])?(?:[<>=!~].*)?$", req_text))
+    tb_12_2 = next((ex for ex in TEXTBOOK_EXERCISES if ex["id"] == "tb-12-2"), None)
+    tb_kws = tb_12_2.get("keywords", ()) if tb_12_2 else ()
+    tb_ok = tb_12_2 is not None and "偶数" in tb_kws and "素数" not in tb_kws
+    runner.check(
+        "H",
+        "H13",
+        "工程契约：requirements.txt 显式声明 httpx，tb-12-2 关键字含“偶数”且不含“素数”",
+        has_httpx and tb_ok,
+        f"httpx={has_httpx}, tb_12_2_ok={tb_ok}",
+    )
+
+    # H14: 编译器 --version 探测同样走进程组超时强杀，避免挂起的编译器包装脚本留下孤儿子进程
+    probe_src = inspect.getsource(app_module._probe_compiler_kind)
+    probe_ok = (
+        "Popen(" in probe_src
+        and "communicate(timeout=3.0)" in probe_src
+        and probe_src.count("_kill_process_tree(proc)") >= 2
+        and "start_new_session" in probe_src
+        and "TimeoutExpired" in probe_src
+    )
+    runner.check(
+        "H",
+        "H14",
+        "编译器探测防孤儿进程：--version 探测使用 start_new_session，超时按进程组 _kill_process_tree 强杀",
+        probe_ok,
+        f"popen={'Popen(' in probe_src}, killpg={probe_src.count('_kill_process_tree(proc)')}, session={'start_new_session' in probe_src}",
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="C语起手式全链路确定性回归与故障注入门禁")
     parser.add_argument("--json-out", type=str, default="", help="可选：将断言结果导出为 JSON 文件")
@@ -1218,6 +1719,8 @@ def main() -> int:
     run_suite_d(runner)
     run_suite_e(runner)
     run_suite_f(runner)
+    run_suite_g(runner)
+    run_suite_h(runner)
     elapsed = round(time.perf_counter() - t0, 3)
 
     print(

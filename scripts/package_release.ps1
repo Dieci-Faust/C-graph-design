@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # C语起手式（C-Scaffold）Release 一键构建与校验脚本
 # 用法（PowerShell）：
-#   .\scripts\package_release.ps1 -Version "v0.6.0"
+#   .\scripts\package_release.ps1 -Version "v0.7.0"
 # 产出（位于 dist\release-<Version>\）：
 #   1. C-Scaffold-<Version>-windows-x64.zip  (便携完整包：含 C语起手式.exe、skills/、.env.example、README、LICENSE)
 #   2. C-Scaffold-<Version>-windows-x64.exe  (单文件绿色版，纯 ASCII 文件名适配 GitHub Releases)
@@ -10,12 +10,137 @@
 # ============================================================================
 
 param(
-    [string]$Version = "v0.6.0",
+    [string]$Version = "v0.7.0",
     [switch]$SkipBuild
 )
 
 $ErrorActionPreference = "Stop"
+$env:PYTHONUTF8 = "1"
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+if ($Version -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+    throw "非法版本号格式：'$Version'。必须严格匹配 vX.Y.Z 或 vX.Y.Z-prerelease。"
+}
+$ExpectedVersion = $Version.TrimStart("v")
+
+function Get-FreeLoopbackPort {
+    param(
+        [int[]]$ExcludePorts = @()
+    )
+    $heldListeners = New-Object 'System.Collections.Generic.List[System.Net.Sockets.TcpListener]'
+    try {
+        for ($try = 0; $try -lt 20; $try++) {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            $candidate = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+            if ($ExcludePorts -notcontains $candidate) {
+                $listener.Stop()
+                return $candidate
+            }
+            $heldListeners.Add($listener)
+        }
+        throw "无法分配不在排除列表中的空闲回环端口。"
+    } finally {
+        foreach ($l in $heldListeners) {
+            try { $l.Stop() } catch {}
+        }
+    }
+}
+
+function Stop-SmokeProcessTree {
+    param(
+        [System.Diagnostics.Process]$Process,
+        [string]$DirectoryPrefix
+    )
+    if ($Process -and -not $Process.HasExited) {
+        try {
+            & taskkill /PID $Process.Id /T /F 2>$null | Out-Null
+        } catch {
+            Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue
+        }
+        $global:LASTEXITCODE = 0
+    }
+    if ($DirectoryPrefix) {
+        $NormalizedPrefix = [System.IO.Path]::GetFullPath($DirectoryPrefix).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+        Get-Process -ErrorAction SilentlyContinue | Where-Object {
+            if (-not $_.Path) { return $false }
+            try {
+                $ProcPath = [System.IO.Path]::GetFullPath($_.Path)
+                return $ProcPath.StartsWith($NormalizedPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+            } catch {
+                return $false
+            }
+        } | Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+}
+
+$SmokeIsolatedEnvVars = @(
+    "MOCK_MODE",
+    "PRIMARY_API_KEY",
+    "PRIMARY_BASE_URL",
+    "PRIMARY_MODEL",
+    "BACKUP_API_KEY",
+    "BACKUP_BASE_URL",
+    "BACKUP_MODEL"
+)
+
+function Enter-SmokeEnv {
+    $saved = @{}
+    foreach ($name in $SmokeIsolatedEnvVars) {
+        $saved[$name] = [System.Environment]::GetEnvironmentVariable($name, "Process")
+    }
+    [System.Environment]::SetEnvironmentVariable("MOCK_MODE", "true", "Process")
+    foreach ($name in $SmokeIsolatedEnvVars) {
+        if ($name -ne "MOCK_MODE") {
+            [System.Environment]::SetEnvironmentVariable($name, $null, "Process")
+        }
+    }
+    return $saved
+}
+
+function Restore-SmokeEnv {
+    param([hashtable]$Saved)
+    if (-not $Saved) { return }
+    foreach ($name in $Saved.Keys) {
+        [System.Environment]::SetEnvironmentVariable($name, $Saved[$name], "Process")
+    }
+}
+
+function Invoke-SmokeCheckWithRetry {
+    param(
+        [string]$ExePath,
+        [string]$WorkingDir,
+        [string]$SmokePyPath,
+        [string]$ExpectedVersion,
+        [string]$CleanupPrefix,
+        [string]$FailureMessage,
+        [int[]]$ExcludePorts = @()
+    )
+    $lastExit = 1
+    $usedPorts = @($ExcludePorts)
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        $port = Get-FreeLoopbackPort -ExcludePorts $usedPorts
+        $usedPorts += $port
+        $proc = $null
+        try {
+            $proc = Start-Process -FilePath $ExePath -ArgumentList @("--port", "$port", "--no-browser") -WorkingDirectory $WorkingDir -PassThru -WindowStyle Hidden
+            & $Python -X utf8 $SmokePyPath "$port" "$ExpectedVersion"
+            $lastExit = $LASTEXITCODE
+            if ($lastExit -eq 0) {
+                return
+            }
+            if ($attempt -eq 1) {
+                Write-Host "[WARN] 冒烟端口 $port 启动校验失败，重新分配空闲端口重试 1 次..." -ForegroundColor Yellow
+            }
+        } finally {
+            Stop-SmokeProcessTree -Process $proc -DirectoryPrefix $CleanupPrefix
+            if ($attempt -eq 1 -and $lastExit -ne 0) {
+                Start-Sleep -Milliseconds 300
+            }
+        }
+    }
+    throw "$FailureMessage（已重试 1 次，退出码：$lastExit）"
+}
 
 $RootDir = Split-Path -Parent $PSScriptRoot
 $VenvPython = Join-Path $RootDir ".venv\Scripts\python.exe"
@@ -33,14 +158,29 @@ Write-Host "============================================================" -Foreg
 Write-Host "  C语起手式（C-Scaffold）Release 打包流水线  ($Version)" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
-# Step 1: 离线契约与防泄密全检
-Write-Host "`n[1/5] 运行离线契约与安全校验 (verify_v05.py)..." -ForegroundColor Cyan
-& $Python (Join-Path $RootDir "scripts\verify_v05.py")
+# Pre-build: 快速校验目标版本号与 backend.main.APP_VERSION 一致，避免浪费完整打包时间
+$AppVersionRaw = & $Python -X utf8 -c "import sys; sys.path.insert(0, sys.argv[1]); from backend.main import APP_VERSION; print(APP_VERSION)" $RootDir
+if ($LASTEXITCODE -ne 0 -or -not $AppVersionRaw) {
+    throw "无法读取 backend.main.APP_VERSION，终止打包。"
+}
+$AppVersion = ($AppVersionRaw | Out-String).Trim()
+if ($AppVersion -ne $ExpectedVersion) {
+    throw "版本号不一致：参数 -Version 为 '$Version'（期望 '$ExpectedVersion'），但 backend.main.APP_VERSION 为 '$AppVersion'。请先同步版本号后重试。"
+}
+Write-Host "[PASS] 版本号预检一致：APP_VERSION=$AppVersion" -ForegroundColor Green
+
+# Step 1: 离线契约、防泄密与全链路稳定性门禁
+Write-Host "`n[1/5] 运行离线契约与安全校验 (verify_v05.py + verify_stability.py)..." -ForegroundColor Cyan
+& $Python -X utf8 (Join-Path $RootDir "scripts\verify_v05.py")
 if ($LASTEXITCODE -ne 0) { throw "verify_v05.py 校验失败，终止打包。" }
+& $Python -X utf8 (Join-Path $RootDir "scripts\verify_stability.py")
+if ($LASTEXITCODE -ne 0) { throw "verify_stability.py 稳定性门禁失败，终止打包。" }
 
 # Step 2: 打包最新 C语起手式.exe
 if (-not $SkipBuild) {
-    Write-Host "`n[2/5] 构建最新 Windows .exe..." -ForegroundColor Cyan
+    Write-Host "`n[2/5] 校验 certifi CA 证书并构建最新 Windows .exe..." -ForegroundColor Cyan
+    & $Python -X utf8 -c "import certifi, pathlib; p = pathlib.Path(certifi.where()); assert p.is_file(), f'certifi cacert.pem missing: {p}'; print(f'[PASS] certifi CA bundle ready: {p}')"
+    if ($LASTEXITCODE -ne 0) { throw "缺少 certifi CA 证书包（cacert.pem），无法打包 HTTPS 依赖。" }
     & (Join-Path $RootDir "scripts\build_exe.ps1")
     if ($LASTEXITCODE -ne 0) { throw "build_exe.ps1 构建失败。" }
 } else {
@@ -57,16 +197,17 @@ New-Item -ItemType Directory -Path $SmokeDir | Out-Null
 $SmokeExe = Join-Path $SmokeDir "C语起手式.exe"
 Copy-Item -Force $BuiltExe $SmokeExe
 
-$SmokePort = 8019
 $SmokePy = Join-Path $SmokeDir "smoke_check.py"
 $SmokeCode = @'
 import json, sys, time, urllib.request
 
 port = sys.argv[1]
+expected_version = sys.argv[2]
 base = f"http://127.0.0.1:{port}"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 ready = False
+health = {}
 for _ in range(50):
     time.sleep(0.25)
     try:
@@ -81,19 +222,32 @@ for _ in range(50):
 if not ready:
     raise SystemExit("Smoke test failed: server did not become ready within 12.5s")
 
+assert health.get("version") == expected_version, f"Version mismatch: expected {expected_version}, got {health.get('version')}"
+
 with opener.open(f"{base}/", timeout=3) as resp:
     html = resp.read().decode("utf-8")
     assert resp.status == 200 and "font-synthesis" in html and "api-config-btn" in html and "C语起手式" in html, "Bundled frontend check failed"
     assert "/assets/mermaid.min.js" in html, "Frontend must use the bundled diagram library"
 
-with opener.open(f"{base}/assets/mermaid.min.js", timeout=5) as resp:
-    assert resp.status == 200 and resp.headers.get_content_type() == "text/javascript" and bool(resp.read(1)), "Bundled Mermaid library missing"
+for asset_path, min_bytes in (
+    ("/assets/mermaid.min.js", 50_000),
+    ("/assets/tailwind.min.js", 100_000),
+    ("/assets/highlight.min.js", 50_000),
+):
+    with opener.open(f"{base}{asset_path}", timeout=5) as resp:
+        data_bytes = resp.read()
+        assert resp.status == 200 and resp.headers.get_content_type() == "text/javascript" and len(data_bytes) >= min_bytes, f"Bundled asset invalid: {asset_path}"
+
+for icon_path in ("/assets/app_icon.png", "/favicon.ico"):
+    with opener.open(f"{base}{icon_path}", timeout=3) as resp:
+        icon_bytes = resp.read()
+        assert resp.status == 200 and len(icon_bytes) > 0, f"Bundled icon invalid: {icon_path}"
 
 with opener.open(f"{base}/api/config", timeout=3) as resp:
     cfg = json.loads(resp.read().decode("utf-8"))
     assert cfg.get("preset") == "pollinations" and cfg.get("requires_key") is False, f"Unexpected default config: {cfg}"
 
-payload = json.dumps({"chapter": "循环", "problem": "求 1 到 n 的偶数之和"}, ensure_ascii=False).encode("utf-8")
+payload = json.dumps({"chapter": "第4章 循环结构", "problem": "求 1 到 n 的偶数之和"}, ensure_ascii=False).encode("utf-8")
 req = urllib.request.Request(
     f"{base}/api/scaffold",
     data=payload,
@@ -107,24 +261,48 @@ with opener.open(req, timeout=5) as resp:
     assert len(data.get("blanks", [])) >= 2, "Missing blanks"
     assert "思考空1" in data.get("mermaid", ""), f"Heuristic mermaid missing: {data.get('mermaid')}"
 
-print(f"[PASS] Isolated exe smoke test OK (provider={provider}, default_preset={cfg['preset']}, blanks={len(data['blanks'])})")
+check_payload = json.dumps({
+    "chapter": "第4章 循环结构",
+    "problem": "求 1 到 n 的偶数之和",
+    "skeleton_code": data["skeleton_code"],
+    "answers": {"1": "i <= n", "2": "i % 2 == 0", "3": "sum += i"},
+}, ensure_ascii=False).encode("utf-8")
+check_req = urllib.request.Request(
+    f"{base}/api/check",
+    data=check_payload,
+    headers={"Content-Type": "application/json; charset=utf-8"},
+    method="POST",
+)
+with opener.open(check_req, timeout=5) as resp:
+    chk = json.loads(resp.read().decode("utf-8"))
+    assert resp.status == 200 and chk.get("all_passed") is True, f"Unexpected check response: {chk}"
+
+transfer_payload = json.dumps({
+    "chapter": "第4章 循环结构",
+    "problem": "求 1 到 n 的偶数之和",
+    "mode": "textbook",
+}, ensure_ascii=False).encode("utf-8")
+transfer_req = urllib.request.Request(
+    f"{base}/api/transfer",
+    data=transfer_payload,
+    headers={"Content-Type": "application/json; charset=utf-8"},
+    method="POST",
+)
+with opener.open(transfer_req, timeout=5) as resp:
+    tr = json.loads(resp.read().decode("utf-8"))
+    assert resp.status == 200 and tr.get("source_mode") == "textbook" and bool(tr.get("problem")), f"Unexpected transfer response: {tr}"
+
+print(f"[PASS] Smoke test OK (provider={provider}, default_preset={cfg['preset']}, blanks={len(data['blanks'])}, check=pass, transfer={tr.get('exercise_id')})")
 '@
 [System.IO.File]::WriteAllText($SmokePy, $SmokeCode, $Utf8NoBom)
 
-$Proc = $null
-$PrevMock = $env:MOCK_MODE
+$SavedSmokeEnv = $null
 try {
-    # 隔离冒烟强制以 Mock 模式执行，确保 CI 100% 离线稳定，同时仍验证 /api/config 默认 Pollinations 免费预设
-    $env:MOCK_MODE = "true"
-    $Proc = Start-Process -FilePath $SmokeExe -ArgumentList @("--port", "$SmokePort", "--no-browser") -WorkingDirectory $SmokeDir -PassThru -WindowStyle Hidden
-    & $Python $SmokePy "$SmokePort"
-    if ($LASTEXITCODE -ne 0) { throw "独立 .exe 隔离冒烟校验失败。" }
+    # 隔离冒烟强制以 Mock 模式执行并清空宿主机 PRIMARY_*/BACKUP_* 环境变量，确保 /api/config 验证默认 Pollinations 免费预设
+    $SavedSmokeEnv = Enter-SmokeEnv
+    Invoke-SmokeCheckWithRetry -ExePath $SmokeExe -WorkingDir $SmokeDir -SmokePyPath $SmokePy -ExpectedVersion $ExpectedVersion -CleanupPrefix $SmokeDir -FailureMessage "独立 .exe 隔离冒烟校验失败。"
 } finally {
-    if ($null -eq $PrevMock) { Remove-Item Env:MOCK_MODE -ErrorAction SilentlyContinue } else { $env:MOCK_MODE = $PrevMock }
-    if ($Proc -and -not $Proc.HasExited) {
-        Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue
-    }
-    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $SmokeExe } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Restore-SmokeEnv -Saved $SavedSmokeEnv
     Start-Sleep -Milliseconds 500
     Remove-Item -LiteralPath $SmokeExe, $SmokePy -Force -ErrorAction SilentlyContinue
     if (-not (Get-ChildItem -LiteralPath $SmokeDir -Force -ErrorAction SilentlyContinue)) {
@@ -134,9 +312,9 @@ try {
 
 # Step 4: 组装 Release 交付目录与 UTF-8 便携压缩包（绝不含 .env）
 Write-Host "`n[4/5] 组装 Release 交付产物（单文件版 + 便携 ZIP + SHA256）..." -ForegroundColor Cyan
-$DistDir = Join-Path $RootDir "dist"
+$DistDir = [System.IO.Path]::GetFullPath((Join-Path $RootDir "dist"))
 $ReleaseDir = [System.IO.Path]::GetFullPath((Join-Path $DistDir "release-$Version"))
-if ([System.IO.Path]::GetDirectoryName($ReleaseDir) -ne $DistDir) { throw "发行目录必须位于 dist 下。" }
+if (-not [System.IO.Path]::GetDirectoryName($ReleaseDir).Equals($DistDir, [System.StringComparison]::OrdinalIgnoreCase)) { throw "发行目录必须位于 dist 下。" }
 New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
 $StandaloneExeName = "C-Scaffold-$Version-windows-x64.exe"
@@ -162,9 +340,12 @@ items = [
     (root / "README.md", f"{folder}/README.md"),
     (root / "LICENSE", f"{folder}/LICENSE"),
     (root / "assets" / "mermaid.LICENSE.txt", f"{folder}/Mermaid-LICENSE.txt"),
+    (root / "assets" / "tailwind.LICENSE.txt", f"{folder}/Tailwind-LICENSE.txt"),
+    (root / "assets" / "highlight.LICENSE.txt", f"{folder}/Highlight-LICENSE.txt"),
     (root / "skills" / "SKILL.md", f"{folder}/skills/SKILL.md"),
     (root / "skills" / "syllabus_rules.md", f"{folder}/skills/syllabus_rules.md"),
     (root / "skills" / "examples.md", f"{folder}/skills/examples.md"),
+    (root / "skills" / "check_and_transfer.md", f"{folder}/skills/check_and_transfer.md"),
 ]
 
 with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
@@ -177,10 +358,43 @@ print(f"[PASS] UTF-8 ZIP created cleanly with {len(items)} files: {zip_path}")
 '@
 [System.IO.File]::WriteAllText($ZipPy, $ZipCode, $Utf8NoBom)
 try {
-    & $Python $ZipPy $RootDir $BuiltExe $ZipPath "C-Scaffold-$Version"
+    & $Python -X utf8 $ZipPy $RootDir $BuiltExe $ZipPath "C-Scaffold-$Version"
     if ($LASTEXITCODE -ne 0) { throw "便携 ZIP 打包失败。" }
 } finally {
     Remove-Item -Force $ZipPy -ErrorAction SilentlyContinue
+}
+
+# Step 4.5: 解压便携 ZIP 到干净临时目录执行端到端冒烟（验证外部 skills/ 完整性与 /api/check /api/transfer）
+Write-Host "`n[4.5/5] 解压便携 ZIP 冒烟验证（含外部 skills/ 与全接口）..." -ForegroundColor Cyan
+$ZipSmokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("c-scaffold-zipsmoke-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
+New-Item -ItemType Directory -Path $ZipSmokeRoot | Out-Null
+$ZipSavedEnv = $null
+try {
+    $ExtractCode = @'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    zf.extractall(sys.argv[2])
+'@
+    & $Python -X utf8 -c $ExtractCode $ZipPath $ZipSmokeRoot
+    if ($LASTEXITCODE -ne 0) { throw "便携 ZIP 解压失败。" }
+    $ZipBundleDir = Join-Path $ZipSmokeRoot "C-Scaffold-$Version"
+    $ZipSmokeExe = Join-Path $ZipBundleDir "C语起手式.exe"
+    $ZipSmokePy = Join-Path $ZipSmokeRoot "smoke_check.py"
+    [System.IO.File]::WriteAllText($ZipSmokePy, $SmokeCode, $Utf8NoBom)
+    foreach ($reqSkill in @("SKILL.md", "syllabus_rules.md", "examples.md", "check_and_transfer.md")) {
+        $skillPath = Join-Path $ZipBundleDir "skills\$reqSkill"
+        if (-not (Test-Path $skillPath)) { throw "便携 ZIP 缺少规则文件：$reqSkill" }
+    }
+    foreach ($reqLic in @("LICENSE", "Mermaid-LICENSE.txt", "Tailwind-LICENSE.txt", "Highlight-LICENSE.txt")) {
+        $licPath = Join-Path $ZipBundleDir $reqLic
+        if (-not (Test-Path $licPath)) { throw "便携 ZIP 缺少许可文件：$reqLic" }
+    }
+    $ZipSavedEnv = Enter-SmokeEnv
+    Invoke-SmokeCheckWithRetry -ExePath $ZipSmokeExe -WorkingDir $ZipBundleDir -SmokePyPath $ZipSmokePy -ExpectedVersion $ExpectedVersion -CleanupPrefix $ZipSmokeRoot -FailureMessage "便携 ZIP 解压态冒烟校验失败。"
+} finally {
+    Restore-SmokeEnv -Saved $ZipSavedEnv
+    Start-Sleep -Milliseconds 500
+    Remove-Item -LiteralPath $ZipSmokeRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # 生成 SHA256SUMS.txt
@@ -208,10 +422,10 @@ $NotesTemplate = @'
 
 ### 本次更新
 
-- **练习工作台**。加宽顶栏、章节区和题目输入区，界面按选章节、输入题目、生成骨架、逐空思考排列。区块标题采用楷体风格，代码保留等宽字体和语法配色。
-- **彩色导图**。紫色实线表示主路径，灰色实线表示其他分支，金色虚线表示返回前步。图例和分支文字帮助学生跟上阅读顺序。
-- **代码与锦囊联动**。点导图中的「思考空」，对应代码行和锦囊会高亮。锦囊由学生按需展开。
-- **内置导图组件**。Mermaid 随桌面应用提供。图语法有误时自动显示带连线的编号指引，代码定位仍可使用。
+- **100% 真离线零 CDN 工作台**：Tailwind CSS、Highlight.js 与 Mermaid 全部本地随应用托管，无外部 CDN 依赖；便携 ZIP 补齐 `skills/check_and_transfer.md` 与全部第三方许可文件。
+- **第 4 版教材细则裁剪与 5 步学习闭环**：完整覆盖《C语言程序设计（第4版）》第 2–12 章（11 大章）及章内细则多选，支持在线填空核查与「课本习题 | AI 出题」双模式同构迁移（33 道课本习题）。
+- **L1.5 零 Token C99 陷阱体检与错题复盘**：无需本机安装 `gcc` 即可拦截条件误写 `=`、多余分号、`scanf/fscanf/sscanf` 漏写 `&` 及浮点表达式整数相除；内置本地易错卡点错题本与一键导出复盘 `.md`。
+- **稳定性与打包加固**：修复逐文件 `skills/` 回退、`AsyncOpenAI` 连接池释放、`/api/check` 漏评与 `practice-rule` 误匹配、`gcc` 报错护栏及错题本空态迁移显示；全链路确定性回归与故障注入门禁纳入打包与 CI。
 
 打开「API 接入」后可测试模型连接、保存模型配置或启用离线演示。在线生成的可用性与额度取决于所选服务商。
 

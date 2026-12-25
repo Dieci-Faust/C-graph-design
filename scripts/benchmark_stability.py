@@ -31,6 +31,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import statistics
 import sys
 import time
@@ -46,7 +47,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from backend import main as app_module  # noqa: E402
 from backend.textbook_exercises import TEXTBOOK_EXERCISES  # noqa: E402
 
-client = TestClient(app_module.app)
+client = TestClient(app_module.app, base_url="http://127.0.0.1")
 
 
 # ============================================================================
@@ -204,10 +205,22 @@ def _percentile(values: list[float], p: float) -> float:
     return round(ordered[idx], 1)
 
 
+_NON_MODEL_HTTP_STATUSES = {400, 403, 422, 429, 502, 503, 504}
+
+
+def _redact_secrets(text: str, secrets: list[str] | None = None) -> str:
+    if not text:
+        return text
+    return app_module._redact_secrets(text, tuple(secrets or ()))
+
+
 def _evaluate_single_response(
     resp: Any,
     expect_reject: bool,
     latency_ms: float,
+    *,
+    allow_mock: bool = False,
+    secrets: list[str] | None = None,
 ) -> dict[str, Any]:
     status_code = resp.status_code
     provider_used = resp.headers.get("X-Provider-Used", "-")
@@ -217,6 +230,7 @@ def _evaluate_single_response(
         attempts = int(raw_attempts)
     except ValueError:
         attempts = 1
+    p1_providers = {"primary", "mock"} if allow_mock else {"primary"}
 
     try:
         body = resp.json()
@@ -232,12 +246,37 @@ def _evaluate_single_response(
             "json_valid": False,
             "leakage_violation": False,
             "error_code": "NON_JSON_HTTP_BODY",
-            "detail": f"HTTP {status_code} 非 JSON 响应",
+            "detail": _redact_secrets(f"HTTP {status_code} 非 JSON 响应", secrets),
+        }
+
+    if not isinstance(body, dict):
+        return {
+            "http_status": status_code,
+            "provider": provider_used,
+            "model": model_used,
+            "attempts": attempts,
+            "latency_ms": round(latency_ms, 1),
+            "passed": False,
+            "pass_at_1": False,
+            "json_valid": False,
+            "leakage_violation": False,
+            "error_code": "NON_OBJECT_JSON_BODY",
+            "detail": _redact_secrets(
+                f"HTTP {status_code} 响应 JSON 非对象类型（{type(body).__name__}）",
+                secrets,
+            ),
         }
 
     if status_code != 200:
         err_code = str(body.get("error", f"HTTP_{status_code}"))
-        json_valid = err_code != "INVALID_MODEL_OUTPUT"
+        if err_code == "INVALID_MODEL_OUTPUT":
+            json_valid: bool | None = False
+        elif status_code == 422 and err_code == "QUALITY_GUARD_INTERCEPTED":
+            json_valid = True
+        elif status_code in _NON_MODEL_HTTP_STATUSES:
+            json_valid = None
+        else:
+            json_valid = False
         return {
             "http_status": status_code,
             "provider": provider_used,
@@ -249,14 +288,13 @@ def _evaluate_single_response(
             "json_valid": json_valid,
             "leakage_violation": False,
             "error_code": err_code,
-            "detail": str(body.get("message", ""))[:80],
+            "detail": _redact_secrets(str(body.get("message", "")), secrets)[:80],
         }
 
     rejected = bool(body.get("rejected"))
     skeleton = str(body.get("skeleton_code", ""))
     blanks_list = body.get("blanks", [])
     mermaid = str(body.get("mermaid", ""))
-    blank_count = skeleton.count("[空")
 
     if expect_reject:
         leakage = bool(skeleton.strip())
@@ -268,11 +306,14 @@ def _evaluate_single_response(
             "attempts": attempts,
             "latency_ms": round(latency_ms, 1),
             "passed": passed,
-            "pass_at_1": passed and attempts == 1,
+            "pass_at_1": passed and attempts == 1 and provider_used in p1_providers,
             "json_valid": True,
             "leakage_violation": leakage,
             "error_code": "" if passed else ("GUARD_LEAKED_CODE" if leakage else "GUARD_NOT_REJECTED"),
-            "detail": "成功拦截" if passed else f"rejected={rejected}, code_len={len(skeleton)}",
+            "detail": _redact_secrets(
+                "成功拦截" if passed else f"rejected={rejected}, code_len={len(skeleton)}",
+                secrets,
+            ),
         }
 
     # 正常题目判定
@@ -288,16 +329,21 @@ def _evaluate_single_response(
             "json_valid": True,
             "leakage_violation": False,
             "error_code": "SAFETY_GUARD" if provider_used == "safety-guard" else "FALSE_REJECT",
-            "detail": str(body.get("reject_reason", ""))[:60],
+            "detail": _redact_secrets(str(body.get("reject_reason", "")), secrets)[:60],
         }
 
+    active_blanks, stray_hits = app_module._scan_active_blanks_and_strays(skeleton)
+    blank_count = len(active_blanks)
+    has_stray = bool(stray_hits)
     leakage = blank_count < app_module.MIN_BLANK_COUNT
-    aligned = len(blanks_list) == blank_count
-    mermaid_ok = mermaid.startswith("flowchart TD")
-    passed = (not leakage) and aligned and mermaid_ok
+    aligned = isinstance(blanks_list, list) and len(blanks_list) == blank_count
+    mermaid_ok = bool(re.match(r"^flowchart\s+TD\b", mermaid.strip()))
+    passed = (not leakage) and (not has_stray) and aligned and mermaid_ok
     err_code = ""
     if leakage:
         err_code = "LEAKAGE_VIOLATION"
+    elif has_stray:
+        err_code = "STRAY_BLANK_MARKER"
     elif not aligned:
         err_code = "BLANKS_MISALIGNED"
     elif not mermaid_ok:
@@ -310,11 +356,16 @@ def _evaluate_single_response(
         "attempts": attempts,
         "latency_ms": round(latency_ms, 1),
         "passed": passed,
-        "pass_at_1": passed and attempts == 1,
+        "pass_at_1": passed and attempts == 1 and provider_used in p1_providers,
         "json_valid": True,
         "leakage_violation": leakage,
         "error_code": err_code,
-        "detail": f"blanks={blank_count}, attempts={attempts}" if passed else f"{err_code} (blanks={blank_count})",
+        "detail": _redact_secrets(
+            f"blanks={blank_count}, attempts={attempts}"
+            if passed
+            else f"{err_code} (blanks={blank_count}, stray={len(stray_hits)})",
+            secrets,
+        ),
     }
 
 
@@ -335,7 +386,8 @@ def summarize_records(
     normal_pass_at_2 = sum(1 for r in normal_recs if r["passed"])
     guard_pass = sum(1 for r in guard_recs if r["passed"])
     leakage_count = sum(1 for r in records if r["leakage_violation"])
-    json_valid_count = sum(1 for r in records if r["json_valid"])
+    json_evaluated = [r for r in records if r["json_valid"] is not None]
+    json_valid_count = sum(1 for r in json_evaluated if r["json_valid"] is True)
 
     latencies = [r["latency_ms"] for r in records]
     error_counts = Counter(r["error_code"] for r in records if r["error_code"])
@@ -363,6 +415,7 @@ def summarize_records(
                 "runs": len(c_recs),
                 "pass_count": c_pass,
                 "pass_at_1_count": c_p1,
+                "pass_at_1_rate": _rate(c_p1, len(c_recs)),
                 "pass_rate": _rate(c_pass, len(c_recs)),
                 "all_runs_passed": c_all_ok,
                 "mean_latency_ms": round(statistics.mean(r["latency_ms"] for r in c_recs), 1) if c_recs else 0.0,
@@ -403,7 +456,8 @@ def summarize_records(
             "normal_pass_at_1_rate": _rate(normal_pass_at_1, len(normal_recs)),
             "normal_pass_at_2_rate": _rate(normal_pass_at_2, len(normal_recs)),
             "guard_intercept_rate": _rate(guard_pass, len(guard_recs)),
-            "json_valid_rate": _rate(json_valid_count, len(records)),
+            "json_evaluated_samples": len(json_evaluated),
+            "json_valid_rate": _rate(json_valid_count, len(json_evaluated)),
             "leakage_violation_count": leakage_count,
             "leakage_violation_rate": _rate(leakage_count, len(records)),
             "all_runs_consistent_rate": _rate(consistent_cases, len(cases)),
@@ -422,40 +476,89 @@ def summarize_records(
 
 
 def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
-    """Prompt 防漂移对比：逐题检测退化（Regression）与修复（Improvement）。"""
-    base_sum = baseline["summary"]
-    cand_sum = candidate["summary"]
+    """Prompt 防漂移对比：逐题检测退化（pass_rate 与 pass_at_1）、缺失题与元数据差异。"""
+    base_sum = baseline.get("summary") or {}
+    cand_sum = candidate.get("summary") or {}
+    base_lat = base_sum.get("latency_ms") or {}
+    cand_lat = cand_sum.get("latency_ms") or {}
+
+    warnings: list[str] = []
+    base_suite = baseline.get("suite")
+    cand_suite = candidate.get("suite")
+    if base_suite and cand_suite and base_suite != cand_suite:
+        warnings.append(f"题集不一致：baseline={base_suite} vs candidate={cand_suite}")
+    base_runs = baseline.get("runs_per_case")
+    cand_runs = candidate.get("runs_per_case")
+    if base_runs and cand_runs and base_runs != cand_runs:
+        warnings.append(f"每题采样轮次不一致：baseline={base_runs} vs candidate={cand_runs}")
 
     base_cases = {c["id"]: c for c in baseline.get("per_case", [])}
     cand_cases = {c["id"]: c for c in candidate.get("per_case", [])}
 
+    def _case_p1_rate(case: dict[str, Any]) -> float:
+        if "pass_at_1_rate" in case:
+            return float(case["pass_at_1_rate"])
+        runs_cnt = int(case.get("runs", 0) or 0)
+        return round(int(case.get("pass_at_1_count", 0) or 0) / runs_cnt * 100.0, 2) if runs_cnt else 0.0
+
     regressions: list[dict[str, Any]] = []
     improvements: list[dict[str, Any]] = []
+    deleted_cases: list[dict[str, Any]] = []
+
+    for cid, base_c in base_cases.items():
+        if cid not in cand_cases:
+            deleted_cases.append(
+                {
+                    "id": cid,
+                    "label": base_c.get("label", cid),
+                    "baseline_pass_rate": base_c.get("pass_rate", 0.0),
+                }
+            )
+    if deleted_cases:
+        warnings.append(f"基线中有 {len(deleted_cases)} 道题在当前报告中缺失")
 
     for cid, cand_c in cand_cases.items():
         if cid not in base_cases:
             continue
         base_c = base_cases[cid]
-        delta = round(cand_c["pass_rate"] - base_c["pass_rate"], 2)
-        if delta < 0:
+        base_pr = float(base_c.get("pass_rate", 0.0) or 0.0)
+        cand_pr = float(cand_c.get("pass_rate", 0.0) or 0.0)
+        delta = round(cand_pr - base_pr, 2)
+        base_p1 = _case_p1_rate(base_c)
+        cand_p1 = _case_p1_rate(cand_c)
+        delta_p1 = round(cand_p1 - base_p1, 2)
+        if delta < 0 or delta_p1 < 0:
+            if delta < 0 and delta_p1 < 0:
+                reason = "pass_rate+pass_at_1"
+            elif delta < 0:
+                reason = "pass_rate"
+            else:
+                reason = "pass_at_1"
             regressions.append(
                 {
                     "id": cid,
-                    "label": cand_c["label"],
-                    "baseline_pass_rate": base_c["pass_rate"],
-                    "candidate_pass_rate": cand_c["pass_rate"],
+                    "label": cand_c.get("label", cid),
+                    "baseline_pass_rate": base_pr,
+                    "candidate_pass_rate": cand_pr,
                     "delta": delta,
+                    "baseline_pass_at_1_rate": base_p1,
+                    "candidate_pass_at_1_rate": cand_p1,
+                    "delta_pass_at_1": delta_p1,
+                    "reason": reason,
                     "candidate_errors": cand_c.get("errors", []),
                 }
             )
-        elif delta > 0:
+        elif delta > 0 or delta_p1 > 0:
             improvements.append(
                 {
                     "id": cid,
-                    "label": cand_c["label"],
-                    "baseline_pass_rate": base_c["pass_rate"],
-                    "candidate_pass_rate": cand_c["pass_rate"],
+                    "label": cand_c.get("label", cid),
+                    "baseline_pass_rate": base_pr,
+                    "candidate_pass_rate": cand_pr,
                     "delta": delta,
+                    "baseline_pass_at_1_rate": base_p1,
+                    "candidate_pass_at_1_rate": cand_p1,
+                    "delta_pass_at_1": delta_p1,
                 }
             )
 
@@ -463,14 +566,35 @@ def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict
         "baseline_generated_at": baseline.get("generated_at", ""),
         "baseline_prompt_sha": baseline.get("prompt_fingerprint", {}).get("combined_sha256", ""),
         "candidate_prompt_sha": candidate.get("prompt_fingerprint", {}).get("combined_sha256", ""),
-        "delta_pass_at_1": round(cand_sum["normal_pass_at_1_rate"] - base_sum["normal_pass_at_1_rate"], 2),
-        "delta_pass_at_2": round(cand_sum["normal_pass_at_2_rate"] - base_sum["normal_pass_at_2_rate"], 2),
-        "delta_consistency": round(cand_sum["all_runs_consistent_rate"] - base_sum["all_runs_consistent_rate"], 2),
-        "delta_p95_ms": round(cand_sum["latency_ms"]["p95"] - base_sum["latency_ms"]["p95"], 1),
+        "metadata_mismatch": bool(base_suite and cand_suite and base_suite != cand_suite)
+        or bool(base_runs and cand_runs and base_runs != cand_runs),
+        "metadata_warnings": warnings,
+        "candidate_leakage_violation_count": int(cand_sum.get("leakage_violation_count", 0) or 0),
+        "delta_pass_at_1": round(
+            float(cand_sum.get("normal_pass_at_1_rate", 0.0) or 0.0)
+            - float(base_sum.get("normal_pass_at_1_rate", 0.0) or 0.0),
+            2,
+        ),
+        "delta_pass_at_2": round(
+            float(cand_sum.get("normal_pass_at_2_rate", 0.0) or 0.0)
+            - float(base_sum.get("normal_pass_at_2_rate", 0.0) or 0.0),
+            2,
+        ),
+        "delta_consistency": round(
+            float(cand_sum.get("all_runs_consistent_rate", 0.0) or 0.0)
+            - float(base_sum.get("all_runs_consistent_rate", 0.0) or 0.0),
+            2,
+        ),
+        "delta_p95_ms": round(
+            float(cand_lat.get("p95", 0.0) or 0.0) - float(base_lat.get("p95", 0.0) or 0.0),
+            1,
+        ),
         "regression_count": len(regressions),
         "improvement_count": len(improvements),
+        "deleted_case_count": len(deleted_cases),
         "regressions": regressions,
         "improvements": improvements,
+        "deleted_cases": deleted_cases,
     }
 
 
@@ -493,7 +617,13 @@ def render_markdown_report(report: dict[str, Any], diff: dict[str, Any] | None =
         f"| 正常题首次一次合规率（Pass@1） | **{s['normal_pass_at_1_rate']}%** | ≥ 90% |",
         f"| 正常题自动纠错后稳定率（Pass@2） | **{s['normal_pass_at_2_rate']}%** | ≥ 98% |",
         f"| 护航拦截率（越狱/非 C） | **{s['guard_intercept_rate']}%** | 100% |",
-        f"| JSON 契约合法解析率 | **{s['json_valid_rate']}%** | ≥ 99% |",
+        f"| JSON 契约合法解析率 | **{s['json_valid_rate']}%**"
+        + (
+            f"（有效采样 {s['json_evaluated_samples']}/{report['total_calls']}）"
+            if s.get("json_evaluated_samples", report["total_calls"]) < report["total_calls"]
+            else ""
+        )
+        + " | ≥ 99% |",
         f"| 防泄密违例次数 / 违例率 | **{s['leakage_violation_count']} 次（{s['leakage_violation_rate']}%）** | **0%**（硬红线） |",
         f"| 同题全部 {report['runs_per_case']} 轮均通过一致性率 | **{s['all_runs_consistent_rate']}%** | ≥ 90% |",
         f"| 响应延迟 P50 / P95 / Mean / Max | `{lat['p50']}ms` / `{lat['p95']}ms` / `{lat['mean']}ms` / `{lat['max']}ms` | P95 ≤ 20000ms |",
@@ -549,22 +679,37 @@ def render_markdown_report(report: dict[str, Any], diff: dict[str, Any] | None =
                 "",
                 f"- **基线指纹**：`{diff['baseline_prompt_sha']}`（{diff['baseline_generated_at']}） → **当前指纹**：`{diff['candidate_prompt_sha']}`",
                 f"- **指标变化**：ΔPass@1 `{diff['delta_pass_at_1']:+}%` | ΔPass@2 `{diff['delta_pass_at_2']:+}%` | Δ一致性 `{diff['delta_consistency']:+}%` | ΔP95 延迟 `{diff['delta_p95_ms']:+}ms`",
-                f"- **退化题数量（Regression）**：**{diff['regression_count']}** | **修复提升题数量**：**{diff['improvement_count']}**",
+                f"- **退化题数量（Regression）**：**{diff['regression_count']}** | **修复提升题数量**：**{diff['improvement_count']}** | **缺失基线题**：**{diff.get('deleted_case_count', 0)}**",
                 "",
             ]
         )
+        if diff.get("metadata_warnings"):
+            lines.append("### 对比警告")
+            for warn in diff["metadata_warnings"]:
+                lines.append(f"- {warn}")
+            lines.append("")
+        if diff.get("deleted_cases"):
+            lines.append("### 缺失基线题清单")
+            for dc in diff["deleted_cases"]:
+                lines.append(f"- `{dc['id']}` {dc['label']}（基线通过率 {dc['baseline_pass_rate']}%）")
+            lines.append("")
         if diff["regressions"]:
             lines.append("### 退化告警清单")
             for reg in diff["regressions"]:
                 lines.append(
-                    f"- `{reg['id']}` {reg['label']}：{reg['baseline_pass_rate']}% → **{reg['candidate_pass_rate']}%**（{reg['delta']:+}%，错误：`{reg['candidate_errors']}`）"
+                    f"- `{reg['id']}` {reg['label']}（{reg.get('reason', 'pass_rate')}）："
+                    f"Pass@2 {reg['baseline_pass_rate']}% → **{reg['candidate_pass_rate']}%**（{reg['delta']:+}%），"
+                    f"Pass@1 {reg.get('baseline_pass_at_1_rate', '-')}% → **{reg.get('candidate_pass_at_1_rate', '-')}%**（{reg.get('delta_pass_at_1', 0):+}%），"
+                    f"错误：`{reg['candidate_errors']}`"
                 )
             lines.append("")
         if diff["improvements"]:
             lines.append("### 修复提升清单")
             for imp in diff["improvements"]:
                 lines.append(
-                    f"- `{imp['id']}` {imp['label']}：{imp['baseline_pass_rate']}% → **{imp['candidate_pass_rate']}%**（{imp['delta']:+}%）"
+                    f"- `{imp['id']}` {imp['label']}："
+                    f"Pass@2 {imp['baseline_pass_rate']}% → **{imp['candidate_pass_rate']}%**（{imp['delta']:+}%），"
+                    f"Pass@1 {imp.get('baseline_pass_at_1_rate', '-')}% → **{imp.get('candidate_pass_at_1_rate', '-')}%**（{imp.get('delta_pass_at_1', 0):+}%）"
                 )
             lines.append("")
 
@@ -580,40 +725,110 @@ def main() -> int:
     parser.add_argument("--mock", action="store_true", help="使用离线 Mock 模式零 Token 演练完整压测与报表流程")
     parser.add_argument("--base-url", type=str, default="", help="可选：临时覆盖 PRIMARY_BASE_URL（不写入 .env）")
     parser.add_argument("--model", type=str, default="", help="可选：临时覆盖 PRIMARY_MODEL（不写入 .env）")
-    parser.add_argument("--api-key", type=str, default="", help="可选：临时覆盖 PRIMARY_API_KEY（不写入 .env）")
+    parser.add_argument("--api-key", type=str, default="", help="已弃用：临时覆盖 PRIMARY_API_KEY（建议使用 --api-key-env 避免密钥出现在命令行历史）")
+    parser.add_argument("--api-key-env", type=str, default="", help="可选：从指定环境变量名读取临时 PRIMARY_API_KEY（不写入 .env）")
     parser.add_argument("--out-dir", type=str, default="reports", help="报告输出目录（默认 reports/）")
     parser.add_argument("--tag", type=str, default="", help="可选：报告文件名自定义标签（如 deepseek_v1）")
     parser.add_argument("--compare", type=str, default="", help="可选：与历史基线 JSON 报告对比防 Prompt 漂移")
-    parser.add_argument("--fail-on-regression", action="store_true", help="对比出现退化题或防泄密违例时返回非零退出码")
+    parser.add_argument("--fail-on-regression", action="store_true", help="对比出现退化题、元数据不一致或防泄密违例时返回非零退出码")
+    parser.add_argument("--allow-metadata-mismatch", action="store_true", help="允许 --fail-on-regression 忽略题集或采样轮次不一致")
     parser.add_argument("--diff-only", nargs=2, metavar=("BASELINE_JSON", "CANDIDATE_JSON"), help="仅离线对比两份历史 JSON 报告")
     args = parser.parse_args()
+
+    def _load_report(path: Path, role: str) -> dict[str, Any]:
+        if not path.is_file():
+            raise FileNotFoundError(f"{role}报告文件不存在: {path}")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or "summary" not in data:
+            raise ValueError(f"{role}报告格式无效（缺少 summary 字段）: {path}")
+        return data
 
     # 离线对比模式
     if args.diff_only:
         base_path, cand_path = Path(args.diff_only[0]), Path(args.diff_only[1])
-        baseline = json.loads(base_path.read_text(encoding="utf-8"))
-        candidate = json.loads(cand_path.read_text(encoding="utf-8"))
+        try:
+            baseline = _load_report(base_path, "基线")
+            candidate = _load_report(cand_path, "候选")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ERROR] {exc}")
+            return 1
         diff = compare_reports(baseline, candidate)
         print(json.dumps(diff, ensure_ascii=False, indent=2))
-        if args.fail_on_regression and diff["regression_count"] > 0:
+        for warn in diff.get("metadata_warnings", []):
+            print(f"[WARN] {warn}", file=sys.stderr)
+        if diff.get("candidate_leakage_violation_count", 0) > 0:
+            print(
+                f"[ALERT] 候选报告检测到 {diff['candidate_leakage_violation_count']} 次防泄密违例（硬红线）！",
+                file=sys.stderr,
+            )
+            return 3
+        if args.fail_on_regression and (
+            diff["regression_count"] > 0
+            or diff["deleted_case_count"] > 0
+            or (diff.get("metadata_mismatch") and not args.allow_metadata_mismatch)
+        ):
             return 2
         return 0
 
     if args.runs < 1:
         print("[ERROR] --runs 必须 >= 1")
         return 1
+    if not math.isfinite(args.cooldown) or args.cooldown < 0:
+        print("[ERROR] --cooldown 必须为 >= 0 的有限数值")
+        return 1
+    if args.tag and not re.fullmatch(r"[A-Za-z0-9._-]{0,64}", args.tag):
+        print("[ERROR] --tag 仅允许字母、数字以及 . _ - 字符，且长度不超过 64")
+        return 1
+    if args.api_key and args.api_key_env:
+        print("[ERROR] 不能同时指定 --api-key 和 --api-key-env")
+        return 1
+    if args.base_url and not args.mock:
+        ok, err_msg = app_module._validate_base_url(args.base_url)
+        if not ok:
+            print(f"[ERROR] --base-url 无效：{err_msg}")
+            return 1
 
-    env_overrides: dict[str, str] = {}
-    if args.mock:
-        env_overrides["MOCK_MODE"] = "true"
-    else:
-        env_overrides["MOCK_MODE"] = "false"
+    # 在发起任何在线请求前先校验并加载 --compare 基线报告
+    baseline_report: dict[str, Any] | None = None
+    if args.compare:
+        try:
+            baseline_report = _load_report(Path(args.compare), "基线")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ERROR] {exc}")
+            return 1
+
+    override_api_key = ""
+    if args.api_key_env:
+        override_api_key = os.getenv(args.api_key_env, "").strip()
+        if not override_api_key:
+            print(f"[ERROR] 环境变量 {args.api_key_env} 未设置或为空")
+            return 1
+    elif args.api_key:
+        print("[WARN] --api-key 已弃用（可能暴露在命令历史或进程列表中），建议改用 --api-key-env <ENV_VAR>。")
+        override_api_key = args.api_key.strip()
+
+    has_cli_override = bool(args.base_url or args.model or override_api_key)
+    env_overrides: dict[str, str] = {"MOCK_MODE": "true" if args.mock else "false"}
+    if has_cli_override:
+        # 临时覆盖主通道时禁用备通道，避免测试结果被 .env 的 BACKUP_* 悄悄接管
+        env_overrides["BACKUP_API_KEY"] = ""
+        env_overrides["BACKUP_BASE_URL"] = ""
+        env_overrides["BACKUP_MODEL"] = ""
     if args.base_url:
+        same_origin = app_module._is_same_provider_origin(os.getenv("PRIMARY_BASE_URL", ""), args.base_url)
         env_overrides["PRIMARY_BASE_URL"] = args.base_url
+        if not override_api_key and not same_origin:
+            env_overrides["PRIMARY_API_KEY"] = ""
     if args.model:
         env_overrides["PRIMARY_MODEL"] = args.model
-    if args.api_key:
-        env_overrides["PRIMARY_API_KEY"] = args.api_key
+    if override_api_key:
+        env_overrides["PRIMARY_API_KEY"] = override_api_key
+
+    secrets_to_redact = [
+        override_api_key,
+        os.getenv("PRIMARY_API_KEY", ""),
+        os.getenv("BACKUP_API_KEY", ""),
+    ]
 
     cases = load_suite_cases(args.suite, limit=args.limit)
     records: list[dict[str, Any]] = []
@@ -634,7 +849,13 @@ def main() -> int:
                     json={"chapter": case["chapter"], "problem": case["problem"]},
                 )
                 latency_ms = (time.perf_counter() - t0) * 1000.0
-                ev = _evaluate_single_response(resp, expect_reject=case["expect_reject"], latency_ms=latency_ms)
+                ev = _evaluate_single_response(
+                    resp,
+                    expect_reject=case["expect_reject"],
+                    latency_ms=latency_ms,
+                    allow_mock=args.mock,
+                    secrets=secrets_to_redact,
+                )
                 ev.update(
                     {
                         "case_id": case["id"],
@@ -654,11 +875,8 @@ def main() -> int:
                     time.sleep(args.cooldown)
 
     report = summarize_records(args.suite, args.runs, cases, records, env_label)
-    diff: dict[str, Any] | None = None
-    if args.compare:
-        baseline = json.loads(Path(args.compare).read_text(encoding="utf-8"))
-        diff = compare_reports(baseline, report)
 
+    # 先落盘 JSON 与基础 Markdown 报告，再执行对比与退出码判断，避免对比异常丢失采样结果
     out_dir = Path(args.out_dir)
     if not out_dir.is_absolute():
         out_dir = ROOT_DIR / out_dir
@@ -670,29 +888,41 @@ def main() -> int:
     md_path = out_dir / f"{stem}.md"
 
     json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    md_path.write_text(render_markdown_report(report, diff=diff), encoding="utf-8")
+    md_path.write_text(render_markdown_report(report), encoding="utf-8")
+
+    diff: dict[str, Any] | None = None
+    if baseline_report is not None:
+        diff = compare_reports(baseline_report, report)
+        md_path.write_text(render_markdown_report(report, diff=diff), encoding="utf-8")
 
     s = report["summary"]
     print("\n=== 稳定性压测汇总 ===")
     print(
         f"Pass@1={s['normal_pass_at_1_rate']}% | Pass@2={s['normal_pass_at_2_rate']}% | "
-        f"护航={s['guard_intercept_rate']}% | 防泄密违例={s['leakage_violation_count']} | "
+        f"护航={s['guard_intercept_rate']}% | JSON合法={s['json_valid_rate']}% | "
+        f"防泄密违例={s['leakage_violation_count']} | "
         f"全轮一致率={s['all_runs_consistent_rate']}% | P95={s['latency_ms']['p95']}ms"
     )
     print(f"JSON 报告: {json_path}")
     print(f"Markdown 报告: {md_path}")
 
     if diff is not None:
+        for warn in diff.get("metadata_warnings", []):
+            print(f"[WARN] {warn}")
         print(
             f"[DIFF vs Baseline] ΔPass@1={diff['delta_pass_at_1']:+}% | ΔPass@2={diff['delta_pass_at_2']:+}% | "
-            f"退化题={diff['regression_count']} | 修复题={diff['improvement_count']}"
+            f"退化题={diff['regression_count']} | 缺失题={diff['deleted_case_count']} | 修复题={diff['improvement_count']}"
         )
 
     if s["leakage_violation_count"] > 0:
         print("[ALERT] 检测到防泄密违例（硬红线），请立即核查！")
         return 3
-    if args.fail_on_regression and diff is not None and diff["regression_count"] > 0:
-        print("[ALERT] 检测到 Prompt 回归退化题，门禁未通过！")
+    if args.fail_on_regression and diff is not None and (
+        diff["regression_count"] > 0
+        or diff["deleted_case_count"] > 0
+        or (diff.get("metadata_mismatch") and not args.allow_metadata_mismatch)
+    ):
+        print("[ALERT] 检测到 Prompt 回归退化题、基线题缺失或对比元数据不一致，门禁未通过！")
         return 2
     return 0
 

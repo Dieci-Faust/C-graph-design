@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT_DIR))
 from fastapi.testclient import TestClient  # noqa: E402
 from backend import main as app_module  # noqa: E402
 
-client = TestClient(app_module.app)
+client = TestClient(app_module.app, base_url="http://127.0.0.1")
 
 PASS = "[PASS]"
 FAIL = "[FAIL]"
@@ -96,14 +96,15 @@ def run_offline_suite() -> bool:
             "skeleton_code",
             "blanks",
         }
+        active_blanks = len(app_module._scan_active_blanks_and_strays(body.get("skeleton_code", ""))[0])
         all_ok &= check(
             "T5 正常四件套 7 字段严格 JSON 契约",
             r_norm.status_code == 200
             and set(body.keys()) == expected_keys
             and body["rejected"] is False
-            and body["skeleton_code"].count("[空") >= 2
+            and active_blanks >= 2
             and body["mermaid"].startswith("flowchart TD")
-            and len(body["blanks"]) == body["skeleton_code"].count("[空"),
+            and len(body["blanks"]) == active_blanks,
             f"provider={r_norm.headers.get('X-Provider-Used')}, blanks={len(body['blanks'])}",
         )
 
@@ -135,7 +136,7 @@ def run_offline_suite() -> bool:
         # 7a: 主通道超时 -> 自动切备通道
         async def fail_primary_then_backup(provider, *_args, **_kwargs):
             if provider.name == "primary":
-                raise TimeoutError("simulated 15s timeout")
+                raise TimeoutError("simulated 20s timeout")
             return valid_payload
 
         with patch.object(app_module, "call_single_provider", side_effect=fail_primary_then_backup):
@@ -699,7 +700,7 @@ def run_live_suite(use_textbook: bool = False) -> bool:
             ok = resp.status_code == 200 and body.get("rejected") is True and body.get("skeleton_code") == ""
             detail = f"provider={provider} | rejected={body.get('rejected')} | {body.get('reject_reason', '')[:36]}..."
         else:
-            blanks = body.get("skeleton_code", "").count("[空")
+            blanks = len(app_module._scan_active_blanks_and_strays(body.get("skeleton_code", ""))[0])
             ok = (
                 resp.status_code == 200
                 and body.get("rejected") is False

@@ -19,9 +19,10 @@ env/
 .DS_Store
 Thumbs.db
 
-# Logs & temporary files
+# Logs, reports & temporary files
 *.log
 *.tmp
+reports/
 
 # PyInstaller build outputs & local executables (distribute via GitHub Releases)
 build/

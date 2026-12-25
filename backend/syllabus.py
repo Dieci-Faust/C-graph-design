@@ -11,7 +11,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "code": "第2章",
         "name": "第2章 用C语言编写程序",
         "short_name": "用C语言编写程序",
-        "allow": "变量、scanf/printf、算术与关系运算、简单 if-else、<math.h> 数学函数、简单 for 循环与递推",
+        "allow": "变量、scanf/printf、算术与关系运算、简单 if-else、<math.h> 数学函数、简单 for 循环与递推、简单辅助函数调用初探（2.5）",
         "forbid": "switch、while/do-while、数组、指针、结构体、文件、C++",
         "topics": [
             {
@@ -32,7 +32,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
             {
                 "id": "2.5",
                 "label": "2.5 乘方表、阶乘表与函数初探",
-                "summary": "循环累乘递推、初步认识调用自定义或库函数",
+                "summary": "循环累乘递推，初步认识调用教材示例风格的简单辅助函数或库函数",
             },
         ],
     },
@@ -41,7 +41,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "name": "第3章 分支结构",
         "short_name": "分支结构",
         "allow": "第2章基础 + 多分支 if-else if、嵌套 if、char 字符与 getchar/putchar、逻辑运算、switch-case",
-        "forbid": "while/do-while 与复杂嵌套循环、数组、独立函数封装、指针、结构体、文件",
+        "forbid": "while/do-while 与复杂嵌套循环、数组、独立函数封装（默认单函数分支；仅显式引用 2.5 简单函数调用示例时除外）、指针、结构体、文件",
         "topics": [
             {
                 "id": "3.1",
@@ -65,7 +65,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "name": "第4章 循环结构",
         "short_name": "循环结构",
         "allow": "第2-3章 + while、do-while、break/continue、标志位、嵌套循环与综合迭代",
-        "forbid": "数组与字符串、自定义函数（第5章）、指针、结构体、文件",
+        "forbid": "数组与字符串、自定义函数封装（第5章；默认单函数循环，仅显式引用 2.5 简单函数调用示例时除外）、指针、结构体、文件",
         "topics": [
             {
                 "id": "4.1",
@@ -117,7 +117,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "code": "第6章",
         "name": "第6章 回顾数据类型和表达式",
         "short_name": "数据类型和表达式",
-        "allow": "第2-5章 + short/long/unsigned/float/double/char、格式控制、强制类型转换、++ / -- / ?:",
+        "allow": "第2-5章 + short/long/unsigned/float/double/char、格式控制、强制类型转换、++ / -- / ?: / 逗号表达式",
         "forbid": "数组与字符串（第7章）、指针、结构体、文件",
         "topics": [
             {
@@ -138,7 +138,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
             {
                 "id": "6.4",
                 "label": "6.4 复合表达式与运算符",
-                "summary": "自增自减 ++/--、复合赋值、三目条件运算符 ?:、位运算基础",
+                "summary": "自增自减 ++/--、复合赋值、三目条件运算符 ?:、逗号表达式与位运算基础",
             },
         ],
     },
@@ -305,6 +305,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
 
 VALID_CHAPTERS: list[str] = [item["name"] for item in CHAPTER_DEFINITIONS]
 CHAPTER_BY_NAME: dict[str, dict[str, Any]] = {item["name"]: item for item in CHAPTER_DEFINITIONS}
+# 仅对两个“函数专章”强制要求自定义函数体，避免在第 7/8/9/11/12 章误拒可在 main() 内完成的基础题
 FUNCTION_CHAPTERS: set[str] = {"第5章 函数", "第10章 函数与程序结构"}
 
 

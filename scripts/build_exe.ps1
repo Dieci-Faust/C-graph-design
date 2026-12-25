@@ -5,6 +5,7 @@
 # ============================================================================
 
 $ErrorActionPreference = "Stop"
+$env:PYTHONUTF8 = "1"
 
 $RootDir = Split-Path -Parent $PSScriptRoot
 $VenvPython = Join-Path $RootDir ".venv\Scripts\python.exe"
@@ -20,15 +21,16 @@ if (Test-Path $VenvPython) {
 $ExeName = "C语起手式"
 
 Write-Host "[1/3] 正在生成高辨识度多尺寸应用图标..." -ForegroundColor Cyan
-& $Python (Join-Path $RootDir "assets\generate_icon.py")
+& $Python -X utf8 (Join-Path $RootDir "assets\generate_icon.py")
 if ($LASTEXITCODE -ne 0) { throw "图标生成失败" }
 
 Write-Host "[2/3] 正在使用 PyInstaller 打包原生 Windows .exe..." -ForegroundColor Cyan
 Push-Location $RootDir
 try {
-    & $Python -m PyInstaller `
+    & $Python -X utf8 -m PyInstaller `
         --noconfirm `
         --clean `
+        --noupx `
         --onefile `
         --console `
         --name $ExeName `
@@ -43,6 +45,7 @@ try {
         --add-data "assets\tailwind.LICENSE.txt;assets" `
         --add-data "assets\highlight.min.js;assets" `
         --add-data "assets\highlight.LICENSE.txt;assets" `
+        --collect-data "certifi" `
         --hidden-import "uvicorn.logging" `
         --hidden-import "uvicorn.loops.auto" `
         --hidden-import "uvicorn.protocols.http.auto" `
@@ -58,7 +61,11 @@ try {
 Write-Host "[3/3] 正在复制可执行文件到项目根目录..." -ForegroundColor Cyan
 $BuiltExe = Join-Path $RootDir "dist\$ExeName.exe"
 $TargetExe = Join-Path $RootDir "$ExeName.exe"
-Copy-Item -Force $BuiltExe $TargetExe
+try {
+    Copy-Item -Force $BuiltExe $TargetExe
+} catch {
+    throw "无法覆盖 $TargetExe，文件可能正在运行或被占用（请先关闭正在运行的 C语起手式.exe 后重试）。原始错误：$($_.Exception.Message)"
+}
 
 $SizeMB = [math]::Round((Get-Item $TargetExe).Length / 1MB, 1)
 Write-Host "打包完成：$TargetExe（大小：${SizeMB} MB）" -ForegroundColor Green

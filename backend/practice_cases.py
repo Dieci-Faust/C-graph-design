@@ -1,5 +1,74 @@
 """手写的 C99 练习，与模型生成共用脚手架契约。"""
 
+from itertools import permutations
+
+def _opt_paren(expr: str) -> str:
+    return rf"(?:{expr}|\(\s*{expr}\s*\))"
+
+
+_RC_EQ_0 = _opt_paren(r"(?:read_count\s*==\s*0|0\s*==\s*read_count)")
+_RC_EQ_1 = _opt_paren(r"(?:read_count\s*==\s*1|1\s*==\s*read_count)")
+_RC_EQ_EOF = _opt_paren(r"(?:read_count\s*==\s*EOF|EOF\s*==\s*read_count)")
+_RC_ALL_THREE_FAIL_PATTERNS = [
+    rf"^\s*{a}\s*\|\|\s*{b}\s*\|\|\s*{c}\s*$"
+    for a, b, c in permutations((_RC_EQ_0, _RC_EQ_1, _RC_EQ_EOF))
+]
+
+_SUM_PAIR = r"(?:first\s*\+\s*second|second\s*\+\s*first)"
+_PAREN_SUM = rf"\(\s*(?:{_SUM_PAIR}|\(\s*{_SUM_PAIR}\s*\))\s*\)"
+_TWO_INT_OR_FLOAT = r"2(?:\.0*[fFlL]?)?"
+_TWO_FLOAT = r"2\.0*[fFlL]?"
+_CAST_DOUBLE = r"\(\s*double\s*\)"
+_CAST_2 = rf"{_CAST_DOUBLE}\s*{_opt_paren(_TWO_INT_OR_FLOAT)}"
+_DENOM_2_FLOAT = rf"(?:{_opt_paren(_TWO_FLOAT)}|{_opt_paren(_CAST_2)})"
+_DENOM_2_ANY = rf"(?:{_opt_paren(_TWO_INT_OR_FLOAT)}|{_opt_paren(_CAST_2)})"
+_ONE_FLOAT = r"1\.0*[fFlL]?"
+_ONE_FACTOR = _opt_paren(_ONE_FLOAT)
+_ONE_INT_FACTOR = _opt_paren(r"1")
+_HALF_LITERAL = r"0?\.50*[fFlL]?"
+_HALF_RATIO = rf"(?:{_ONE_FACTOR}\s*/\s*{_DENOM_2_ANY}|{_ONE_INT_FACTOR}\s*/\s*{_DENOM_2_FLOAT})"
+_HALF_EXPR = rf"(?:{_opt_paren(_HALF_LITERAL)}|{_opt_paren(_HALF_RATIO)})"
+_CASTED_PAREN_SUM = _opt_paren(rf"{_CAST_DOUBLE}\s*{_PAREN_SUM}")
+_SUM_MUL_ONE_FLOAT = _opt_paren(rf"(?:{_ONE_FACTOR}\s*\*\s*{_PAREN_SUM}|{_PAREN_SUM}\s*\*\s*{_ONE_FACTOR})")
+_SUM_MUL_ONE_INT = _opt_paren(rf"(?:{_ONE_INT_FACTOR}\s*\*\s*{_PAREN_SUM}|{_PAREN_SUM}\s*\*\s*{_ONE_INT_FACTOR})")
+
+
+def _float_var(var: str) -> str:
+    casted = rf"{_CAST_DOUBLE}\s*{_opt_paren(var)}"
+    mul_one = rf"(?:{var}\s*\*\s*{_ONE_FACTOR}|{_ONE_FACTOR}\s*\*\s*{var})"
+    return _opt_paren(rf"(?:{casted}|{mul_one})")
+
+
+def _float_sum(a: str, b: str) -> str:
+    fa = _float_var(a)
+    fb = _float_var(b)
+    return rf"(?:{fa}\s*\+\s*(?:{fb}|{b})|{a}\s*\+\s*{fb})"
+
+
+_PAREN_FLOAT_SUM_FS = _opt_paren(rf"\(\s*{_float_sum('first', 'second')}\s*\)")
+_PAREN_FLOAT_SUM_SF = _opt_paren(rf"\(\s*{_float_sum('second', 'first')}\s*\)")
+
+
+def _half_term_simple(var: str) -> str:
+    return _opt_paren(
+        rf"(?:(?:{_opt_paren(var)}|{var}\s*\*\s*{_ONE_INT_FACTOR}|{_ONE_INT_FACTOR}\s*\*\s*{var})\s*/\s*{_DENOM_2_FLOAT}"
+        rf"|{_float_var(var)}\s*/\s*{_DENOM_2_ANY}"
+        rf"|{_opt_paren(_HALF_LITERAL)}\s*\*\s*{var}"
+        rf"|{var}\s*\*\s*{_opt_paren(_HALF_LITERAL)})"
+    )
+
+
+def _half_term_ratio(var: str) -> str:
+    return _opt_paren(
+        rf"(?:{_opt_paren(_HALF_RATIO)}\s*\*\s*{var}|{var}\s*\*\s*{_opt_paren(_HALF_RATIO)})"
+    )
+
+
+_FIRST_HALF_SIMPLE = _half_term_simple("first")
+_SECOND_HALF_SIMPLE = _half_term_simple("second")
+_FIRST_HALF_RATIO = _half_term_ratio("first")
+_SECOND_HALF_RATIO = _half_term_ratio("second")
+
 PRACTICE_CASES = (
     {
         "label": "输入 · 数字后读字符",
@@ -62,20 +131,31 @@ int main(void) {
         ],
         "check_rules": {
             1: {
-                "pass_patterns": [r"^read_count\s*!=\s*1$", r"^1\s*!=\s*read_count$", r"^read_count\s*<\s*1$", r"^read_count\s*<=\s*0$", r"^!\s*\(\s*read_count\s*==\s*1\s*\)$"],
-                "warn_patterns": [(r"read_count\s*==\s*0", "仅判断等于 0 会漏掉文件结束（EOF，通常为 -1）的情况，试试改为判断是否不等于预期读入项数。")],
+                "pass_patterns": [
+                    r"^\s*read_count\s*!=\s*1\s*$",
+                    r"^\s*1\s*!=\s*read_count\s*$",
+                    r"^\s*read_count\s*<\s*1\s*$",
+                    r"^\s*1\s*>\s*read_count\s*$",
+                    r"^\s*read_count\s*<=\s*0\s*$",
+                    r"^\s*0\s*>=\s*read_count\s*$",
+                    r"^\s*!\s*\(\s*read_count\s*==\s*1\s*\)\s*$",
+                    r"^\s*!\s*\(\s*1\s*==\s*read_count\s*\)\s*$",
+                    r"^\s*(?:read_count\s*==\s*0|0\s*==\s*read_count)\s*\|\|\s*(?:read_count\s*==\s*EOF|EOF\s*==\s*read_count)\s*$",
+                    r"^\s*(?:read_count\s*==\s*EOF|EOF\s*==\s*read_count)\s*\|\|\s*(?:read_count\s*==\s*0|0\s*==\s*read_count)\s*$",
+                ],
+                "warn_patterns": [(r"^\s*(?:read_count\s*==\s*0|0\s*==\s*read_count)\s*$", "仅判断等于 0 会漏掉文件结束（EOF，通常为 -1）的情况，试试改为判断是否不等于预期读入项数。")],
                 "retry_feedback": "这里要判断编号是否读取失败。对照第 6 行只请求了 1 个 %d，成功时 read_count 应为多少？",
                 "counterexample": "输入字母 abc 或直接按 EOF（Ctrl+Z），此时 read_count 不是 1。",
             },
             2: {
-                "pass_patterns": [r'^"\s+%c"$'],
-                "warn_patterns": [(r'^"%c"$', "裸 %c 会直接把编号后面的空格或换行读进 confirm，导致跳过真正的确认字母！")],
+                "pass_patterns": [r'^\s*"(?:[ \t]|\\[nt])+%1?c"\s*$'],
+                "warn_patterns": [(r'^\s*"%1?c"\s*$', "裸 %c 会直接把编号后面的空格或换行读进 confirm，导致跳过真正的确认字母！")],
                 "retry_feedback": "这里需要传给 scanf 一个格式字符串，既要跳过前面残留的空白/换行，又要读入一个字符。",
                 "counterexample": "输入「12」回车再输入「Y」，若格式串里 %c 前没有空白，confirm 会读到 '\\n'。",
             },
             3: {
-                "pass_patterns": [r"^confirm\s*==\s*'Y'$", r"^'Y'\s*==\s*confirm$"],
-                "warn_patterns": [(r"^confirm\s*=\s*'Y'$", "这里用了单个等号 =（赋值），会把 confirm 强行改成 'Y' 导致条件恒真！")],
+                "pass_patterns": [r"^\s*confirm\s*==\s*'Y'\s*$", r"^\s*'Y'\s*==\s*confirm\s*$"],
+                "warn_patterns": [(r"^\s*confirm\s*=\s*'Y'\s*$", "这里用了单个等号 =（赋值），会把 confirm 强行改成 'Y' 导致条件恒真！")],
                 "retry_feedback": "检查变量 confirm 是否等于题目指定的大写确认字符，注意字符常量用单引号、相等比较用双等号。",
                 "counterexample": "分别输入确认字符 'Y' 和 'N'，确认只有大写 'Y' 才会输出工位编号。",
             },
@@ -138,31 +218,55 @@ int main(void) {
         ],
         "check_rules": {
             1: {
-                "pass_patterns": [r"^read_count\s*!=\s*2$", r"^2\s*!=\s*read_count$", r"^read_count\s*<\s*2$"],
-                "warn_patterns": [(r"read_count\s*==\s*0", "如果用户只输入了一个整数后就结束，read_count 是 1，仍属于读取缺项。")],
+                "pass_patterns": [
+                    r"^\s*read_count\s*!=\s*2\s*$",
+                    r"^\s*2\s*!=\s*read_count\s*$",
+                    r"^\s*read_count\s*<\s*2\s*$",
+                    r"^\s*2\s*>\s*read_count\s*$",
+                    r"^\s*read_count\s*<=\s*1\s*$",
+                    r"^\s*1\s*>=\s*read_count\s*$",
+                    r"^\s*!\s*\(\s*read_count\s*==\s*2\s*\)\s*$",
+                    r"^\s*!\s*\(\s*2\s*==\s*read_count\s*\)\s*$",
+                    *_RC_ALL_THREE_FAIL_PATTERNS,
+                ],
+                "warn_patterns": [(r"^\s*(?:read_count\s*==\s*0|0\s*==\s*read_count)\s*$", "如果用户只输入了一个整数后就结束，read_count 是 1，仍属于读取缺项。")],
                 "retry_feedback": "第 6 行一共请求读取两项成绩，怎样判断两项没有全部成功读到？",
                 "counterexample": "只输入「80 abc」时 read_count 为 1，应当进入输入无效分支。",
             },
             2: {
                 "pass_patterns": [
-                    r"^\(\s*first\s*\+\s*second\s*\)\s*/\s*2\.0$",
-                    r"^\(\s*second\s*\+\s*first\s*\)\s*/\s*2\.0$",
-                    r"^\(\s*double\s*\)\s*\(\s*first\s*\+\s*second\s*\)\s*/\s*2(?:\.0)?$",
-                    r"^\(\s*\(\s*double\s*\)\s*first\s*\+\s*second\s*\)\s*/\s*2(?:\.0)?$",
-                    r"^\(\s*first\s*\+\s*\(\s*double\s*\)\s*second\s*\)\s*/\s*2(?:\.0)?$",
-                    r"^0\.5\s*\*\s*\(\s*first\s*\+\s*second\s*\)$",
-                    r"^\(\s*first\s*\+\s*second\s*\)\s*\*\s*0\.5$",
+                    rf"^\s*(?=\S){_PAREN_SUM}\s*/\s*{_DENOM_2_FLOAT}\s*$",
+                    rf"^\s*(?=\S){_SUM_MUL_ONE_FLOAT}\s*/\s*{_DENOM_2_ANY}\s*$",
+                    rf"^\s*(?=\S){_SUM_MUL_ONE_INT}\s*/\s*{_DENOM_2_FLOAT}\s*$",
+                    rf"^\s*(?=\S){_PAREN_SUM}\s*/\s*{_DENOM_2_FLOAT}\s*\*\s*{_ONE_FACTOR}\s*$",
+                    rf"^\s*(?=\S){_CASTED_PAREN_SUM}\s*/\s*{_DENOM_2_ANY}\s*$",
+                    rf"^\s*(?=\S){_PAREN_FLOAT_SUM_FS}\s*/\s*{_DENOM_2_ANY}\s*$",
+                    rf"^\s*(?=\S){_PAREN_FLOAT_SUM_SF}\s*/\s*{_DENOM_2_ANY}\s*$",
+                    rf"^\s*(?=\S){_FIRST_HALF_SIMPLE}\s*\+\s*{_SECOND_HALF_SIMPLE}\s*$",
+                    rf"^\s*(?=\S){_SECOND_HALF_SIMPLE}\s*\+\s*{_FIRST_HALF_SIMPLE}\s*$",
+                    rf"^\s*(?=\S){_FIRST_HALF_RATIO}\s*\+\s*{_SECOND_HALF_RATIO}\s*$",
+                    rf"^\s*(?=\S){_SECOND_HALF_RATIO}\s*\+\s*{_FIRST_HALF_RATIO}\s*$",
+                    rf"^\s*(?=\S)(?:{_HALF_EXPR}\s*\*\s*{_PAREN_SUM}|{_PAREN_SUM}\s*\*\s*{_HALF_EXPR})\s*$",
                 ],
                 "warn_patterns": [
-                    (r"\(\s*first\s*\+\s*second\s*\)\s*/\s*2$", "两个 int 相加再除以整数 2 会触发整数除法，小数部分在赋值前就已经被截断了！"),
-                    (r"first\s*\+\s*second\s*/\s*2", "注意运算符优先级：除法优先级高于加法，缺少括号会只把 second 除以 2！"),
+                    (r"^\s*\(\s*(?:first\s*\+\s*second|second\s*\+\s*first)\s*\)\s*/\s*2\s*$", "两个 int 相加再除以整数 2 会触发整数除法，小数部分在赋值前就已经被截断了！"),
+                    (r"^\s*(?:first\s*\+\s*second|second\s*\+\s*first)\s*/\s*2(?:\.0*[fF]?)?\s*$", "注意运算符优先级：除法优先级高于加法，缺少括号会只把除号前的那一项除以 2！"),
                 ],
                 "retry_feedback": "要让两个整数相加后的除法保留小数，需要同时注意括号优先级和浮点操作数。",
                 "counterexample": "代入 first = 59, second = 60：期望平均分 59.5，整数除法却会算出 59.0。",
             },
             3: {
-                "pass_patterns": [r"^average\s*>=\s*60(?:\.0)?$", r"^60(?:\.0)?\s*<=\s*average$"],
-                "warn_patterns": [(r"^average\s*>\s*60(?:\.0)?$", "题目说的是“至少为 60”，想想刚好等于 60.0 时该不该算达标？")],
+                "pass_patterns": [
+                    r"^\s*average\s*>=\s*60(?:\.0*[fF]?)?\s*$",
+                    r"^\s*60(?:\.0*[fF]?)?\s*<=\s*average\s*$",
+                    r"^\s*!\s*\(\s*average\s*<\s*60(?:\.0*[fF]?)?\s*\)\s*$",
+                    r"^\s*!\s*\(\s*60(?:\.0*[fF]?)?\s*>\s*average\s*\)\s*$",
+                    r"^\s*(?:first\s*\+\s*second|second\s*\+\s*first)\s*>=\s*120(?:\.0*[fF]?)?\s*$",
+                    r"^\s*\(\s*(?:first\s*\+\s*second|second\s*\+\s*first)\s*\)\s*>=\s*120(?:\.0*[fF]?)?\s*$",
+                    r"^\s*120(?:\.0*[fF]?)?\s*<=\s*(?:first\s*\+\s*second|second\s*\+\s*first)\s*$",
+                    r"^\s*120(?:\.0*[fF]?)?\s*<=\s*\(\s*(?:first\s*\+\s*second|second\s*\+\s*first)\s*\)\s*$",
+                ],
+                "warn_patterns": [(r"^\s*(?:average\s*>\s*60(?:\.0*[fF]?)?|60(?:\.0*[fF]?)?\s*<\s*average)\s*$", "题目说的是“至少为 60”，想想刚好等于 60.0 时该不该算达标？")],
                 "retry_feedback": "核对 average 与 60 的大小关系，特别是“至少”是否包含等号边界。",
                 "counterexample": "输入 60 和 60（average = 60.0），应当输出“达标”。",
             },
@@ -229,20 +333,33 @@ int main(void) {
         ],
         "check_rules": {
             1: {
-                "pass_patterns": [r"^i\s*<\s*size$", r"^i\s*<\s*10$", r"^i\s*<=\s*size\s*-\s*1$", r"^i\s*<=\s*9$"],
-                "warn_patterns": [(r"^i\s*<=\s*(?:size|10)$", "下标从 0 开始，允许 i 等于 10 会越界访问 values[10]（共读 11 项）！")],
+                "pass_patterns": [
+                    r"^\s*i\s*<\s*size\s*$",
+                    r"^\s*size\s*>\s*i\s*$",
+                    r"^\s*i\s*<\s*10\s*$",
+                    r"^\s*10\s*>\s*i\s*$",
+                    r"^\s*i\s*!=\s*size\s*$",
+                    r"^\s*size\s*!=\s*i\s*$",
+                    r"^\s*i\s*!=\s*10\s*$",
+                    r"^\s*10\s*!=\s*i\s*$",
+                    r"^\s*i\s*<=\s*size\s*-\s*1\s*$",
+                    r"^\s*size\s*-\s*1\s*>=\s*i\s*$",
+                    r"^\s*i\s*<=\s*9\s*$",
+                    r"^\s*9\s*>=\s*i\s*$",
+                ],
+                "warn_patterns": [(r"^\s*(?:i\s*<=\s*(?:size|10)|(?:size|10)\s*>=\s*i)\s*$", "下标从 0 开始，允许 i 等于 10 会越界访问 values[10]（共读 11 项）！")],
                 "retry_feedback": "数组长度为 size（10），合法下标是 0 到 9，检查循环条件是否恰好覆盖这 10 项且不越界。",
                 "counterexample": "数一数 i = 0, 1, ..., 9 刚好 10 次；若写成 <= 10，第 11 次会越界。",
             },
             2: {
-                "pass_patterns": [r"^values\s*\[\s*0\s*\]$"],
-                "warn_patterns": [(r"^0$", "如果输入的 10 个整数全是负数（如 -5 到 -14），初值设为 0 会错误输出 0！")],
+                "pass_patterns": [r"^\s*values\s*\[\s*0\s*\]\s*$"],
+                "warn_patterns": [(r"^\s*0\s*$", "如果输入的 10 个整数全是负数（如 -5 到 -14），初值设为 0 会错误输出 0！")],
                 "retry_feedback": "观察下一行循环从 i = 1 开始扫描，这里应该用数组中哪一项作为最大值的起点？",
                 "counterexample": "输入 10 个负数 -9, -3, -7, ...，真实最大值是 -3 而不是 0。",
             },
             3: {
-                "pass_patterns": [r"^values\s*\[\s*i\s*\]\s*>\s*largest$", r"^largest\s*<\s*values\s*\[\s*i\s*\]$"],
-                "warn_patterns": [(r"^values\s*\[\s*i\s*\]\s*>=\s*largest$", "写成 >= 结果虽正确，但相等时无需重复赋值，严格大于 > 更清晰。")],
+                "pass_patterns": [r"^\s*values\s*\[\s*i\s*\]\s*>\s*largest\s*$", r"^\s*largest\s*<\s*values\s*\[\s*i\s*\]\s*$"],
+                "warn_patterns": [(r"^\s*(?:values\s*\[\s*i\s*\]\s*>=\s*largest|largest\s*<=\s*values\s*\[\s*i\s*\])\s*$", "写成 >= 结果虽正确，但相等时无需重复赋值，严格大于 > 更清晰。", "warn")],
                 "retry_feedback": "比较当前元素 values[i] 和已记录的 largest，何时需要用当前元素替换最大值？",
                 "counterexample": "把最大值放在第 10 项（下标 9），检查条件能否触发第 16 行更新 largest。",
             },
