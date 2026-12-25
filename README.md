@@ -25,7 +25,9 @@
 
 ---
 
-## v0.7.0 更新
+## 更新说明（main 分支 · 含 v0.7.0 之后尚未发版的改动）
+
+> 已发布的 `v0.7.0`（tag `80d3c5c`）仍是前期版本（33 道课本习题、131 项门禁、CSP 仍带 `'unsafe-inline'`）；以下描述对应 `main` 分支当前状态，**尚未打新 tag 发版**。
 
 - **5 步学习闭环工作台**：`1 选定已学章节 → 2 输入题目思路 → 3 生成脚手架 → 4 在线填空核查 → 5 同构迁移练习`，顶部步骤条实时反馈进度。
 - **第 4 版教材细则裁剪**：完整覆盖《C语言程序设计（第4版）》第 2–12 章（11 大章）与章内细则多选（默认全选，可取消未学项），越界细则在 0-Token 层直接提示禁止。
@@ -33,7 +35,7 @@
 - **同构迁移双模式**：`课本习题 | AI 出题` 可控切换，内置 **38 道**覆盖 11 章全部 39 项细则的课本习题（topics 并集全覆盖），支持「换一道」去重；免费公共通道默认优先推荐课本习题。
 - **错题本与复盘导出**：核查踩坑自动沉淀到本地错题本（筛选 / 删除 / 同构迁移 / 原题重练），一键导出 Markdown 学习复盘笔记。
 - **100% 离线零 CDN**：Tailwind CSS、Highlight.js 与 Mermaid 全部本地托管；Mermaid v11 渲染失败时自动降级为编号顺序指引。
-- **安全与稳定性加固**：回环 `Host`/`Origin` 一致校验、首页每次响应随机 nonce 的严格 CSP（`script-src`/`style-src` 不再使用 `'unsafe-inline'`；仅 `/docs` 调试页保留宽松策略）、SSRF 防线、`skills/` 提示词热更新、`.env` 原子写入与脱敏回显、主备通道防断路；`verify_stability.py`（133 项）+ `verify_v05.py`（43 项）+ `benchmark_stability.py --mock` 全链路回归门禁纳入 CI 与发布流水线。
+- **安全与稳定性加固**：回环 `Host`/`Origin` 一致校验、首页每次响应随机 nonce 的严格 CSP（`script-src`/`style-src` 不再使用 `'unsafe-inline'`；仅 `/docs` 调试页保留宽松策略）、SSRF 防线、`skills/` 提示词热更新、`.env` 原子写入与脱敏回显、主备通道防断路；`package_release.ps1` 打包前会运行 `verify_v05.py`（43 项）与 `verify_stability.py`（136 项）门禁，`build_unix.sh` 自带隔离可执行文件与便携包双态冒烟，CI（Ubuntu + macOS）另行运行 `benchmark_stability.py --mock` 压测冒烟。
 
 <details>
 <summary>v0.6.0 更新（工作台与离线导图）</summary>
@@ -114,8 +116,8 @@ C-graph-design/
 │   └── highlight.min.js        # 本地代码高亮（含 .LICENSE.txt）
 ├── scripts/
 │   ├── verify_v05.py           # 离线全链路契约与硬质量自检（43 项），--live / --textbook 提供真实模型回归
-│   ├── verify_stability.py     # 全链路稳定性、故障注入与安全回归门禁（133 项，Suites A–H）
-│   ├── verify_l2_gcc.py        # 可选：POSIX 本机 gcc 的真实 L2 语法体检与超时进程组清理验证（21 项；Windows 自动跳过）
+│   ├── verify_stability.py     # 全链路稳定性、故障注入与安全回归门禁（136 项，Suites A–H）
+│   ├── verify_l2_gcc.py        # 可选：POSIX 本机 gcc 的真实 L2 语法体检与超时进程组清理验证（19 项；Windows 自动跳过）
 │   ├── verify_browser_e2e.py   # 可选：Playwright 无头 Chromium 全流程 E2E 冒烟（38 项；需先安装 playwright）
 │   ├── benchmark_stability.py  # 多轮采样稳定性压测与 Prompt 防漂移对比（quick / textbook12 / full38；full33 为兼容别名）
 │   ├── build_exe.ps1           # Windows 单文件 .exe 构建（PyInstaller）
@@ -126,7 +128,7 @@ C-graph-design/
 ├── .github/workflows/
 │   ├── ci.yml                  # GitHub Actions 离线契约、稳定性门禁与 Mock 压测 CI（Ubuntu + macOS）
 │   └── release.yml             # 打 v* tag 触发 Windows / Linux / macOS 原生发行包构建与 GitHub Release 发布
-├── launcher.py                 # Windows 桌面一键启动器入口（防多开复用 + 自动避让端口）
+├── launcher.py                 # 桌面一键启动器入口（Windows / Linux / macOS 单文件包均以 launcher.py 为入口；防多开复用 + 自动避让端口）
 ├── .env.example                # 环境变量配置模板（主/备通道、超时与 Mock 开关）
 ├── requirements.txt            # 核心运行依赖
 ├── requirements-dev.txt        # 测试与桌面打包可选依赖
@@ -235,7 +237,7 @@ bash scripts/build_unix.sh --version "v0.7.0"
 # 1. 基础契约与 UI 自检（43 项，无需 API Key；CI 每次推送自动执行）
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_v05.py
 
-# 2. 全链路稳定性、故障注入与安全回归门禁（133 项，Suites A–H）
+# 2. 全链路稳定性、故障注入与安全回归门禁（136 项，Suites A–H）
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_stability.py
 
 # 3. 离线演练压测（零 Token，验证压测与报表链路）
@@ -302,7 +304,8 @@ python -X utf8 scripts/verify_browser_e2e.py --update-preview   # 顺带用本�
   - [x] **V0.5 可行性原型**：全链路 7 字段契约、0-Token 拦截、主备双通道防断路、二次防泄密与离线 Mock 演示
   - [x] **M1 交互与启发式升级**：接入真实 DeepSeek、启发式 `[思考空X]` 导图卡片引擎、Linear 暗色工作台与中文字体排版精修
   - [x] **V0.6 工作台与离线导图**（`b8fd5c2`）：练习工作台、彩色导图与内置 Mermaid、逐空联动
-  - [x] **V0.7 闭环核查与安全加固**：零 CDN 离线资源、细则裁剪、5 步学习闭环、L1.5 C99 陷阱扫描、在线填空核查、双模式同构迁移（38 道课本习题，39 项细则全覆盖）、错题本、安全加固 + 133 项稳定性门禁
+  - [x] **V0.7 闭环核查与安全加固（v0.7.0）**：零 CDN 离线资源、细则裁剪、5 步学习闭环、L1.5 C99 陷阱扫描、在线填空核查、双模式同构迁移（33 道课本习题）、错题本、安全加固 + 131 项稳定性门禁
+  - [x] **V0.7+ 未发版增量（main，v0.7.0 之后）**：课本习题 33→38 道（39 项细则 topics 并集全覆盖）、严格 nonce CSP（`script-src`/`style-src` 去 `'unsafe-inline'`）、clang 分支修复 + CI `verify-macos`、`build_unix.sh` + Release `build-unix`、H17/H18 回归（136 项门禁）
   - [ ] **M1+ 题库回归**：扩充 15–20 道大一高频 C99 真题与越狱对抗测试集，迭代规则准确率
 
 ---

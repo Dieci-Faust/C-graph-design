@@ -424,7 +424,7 @@ notes = f"""## C语起手式（C-Scaffold）{version}（{platform_tag}）
 - **100% 真离线零 CDN 工作台**：Tailwind CSS、Highlight.js 与 Mermaid 全部本地随应用托管，无外部 CDN 依赖；便携包附带 `skills/check_and_transfer.md` 与全部第三方许可文件。
 - **第 4 版教材细则裁剪与 5 步学习闭环**：完整覆盖《C语言程序设计（第4版）》第 2–12 章（11 大章）及章内细则多选，支持在线填空核查与「课本习题 | AI 出题」双模式同构迁移（38 道课本习题，39 项细则全覆盖）。
 - **严格 nonce CSP 与安全加固**：首页 `script-src` / `style-src` 去 `'unsafe-inline'`，每次响应随机 nonce；L1.5 零 Token C99 陷阱体检 + 可选本机 `gcc`/`clang` L2 语法体检。
-- **稳定性与打包加固**：`verify_stability.py` + `verify_v05.py` + `benchmark_stability.py --mock` 全链路回归门禁纳入 CI（Ubuntu + macOS）与本脚本冒烟。
+- **稳定性与打包加固**：`package_release.ps1`（Windows）打包前运行 `verify_v05.py` + `verify_stability.py` 门禁；CI（Ubuntu + macOS）另行运行 `benchmark_stability.py --mock`；本脚本含隔离可执行文件与便携包双态冒烟。
 
 ### 文件校验（SHA-256）
 
