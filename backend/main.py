@@ -5508,6 +5508,13 @@ def _communicate_bounded(
     return "".join(out_chunks), "".join(err_chunks)
 
 
+def _probe_fallback_kind(fallback_name: str) -> str:
+    """探测超时/异常时使用的保守回退类型：macOS 的 /usr/bin/gcc 实为 Apple Clang，不能按 gcc 参数误发。"""
+    if sys.platform == "darwin" and fallback_name == "gcc":
+        return "clang"
+    return fallback_name
+
+
 def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
     """探测编译器实际类型（带线程安全与文件版本校验的缓存），避免 macOS 上 /usr/bin/gcc 实为 Apple Clang 导致传入不支持参数。"""
     sig = _compiler_stat_sig(compiler_path)
@@ -5515,7 +5522,7 @@ def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
         cached = _COMPILER_KIND_CACHE.get(compiler_path)
         if cached and _COMPILER_KIND_META.get(compiler_path) == sig:
             return cached
-    detected = fallback_name
+    detected = _probe_fallback_kind(fallback_name)
     popen_kwargs: dict[str, Any] = {
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
@@ -5551,7 +5558,7 @@ def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
                 proc.wait(timeout=2.0)
             except Exception:
                 pass
-        detected = fallback_name
+        detected = _probe_fallback_kind(fallback_name)
     except Exception:
         if proc is not None and proc.poll() is None:
             _kill_process_tree(proc)
@@ -5559,7 +5566,7 @@ def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
                 proc.wait(timeout=2.0)
             except Exception:
                 pass
-        detected = fallback_name
+        detected = _probe_fallback_kind(fallback_name)
     finally:
         if proc is not None:
             for stream in (proc.stdout, proc.stderr):
@@ -5816,7 +5823,7 @@ def _sanitize_compiler_diagnostic(line: str) -> str:
             cleaned = re.sub(re.escape(variant), "<workspace>", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"[A-Za-z]:[\\/](?:[^\\/:*?\"<>|\r\n]+[\\/])*([^\\/:*?\"<>|\r\n]+)", r"\1", cleaned)
     cleaned = re.sub(
-        r"(?:(?<=^)|(?<=[\s'\"`]))/(?:usr|tmp|var|opt|home|root|etc|Users|private)(?:/[^\s:'\"`]+)+",
+        r"(?:(?<=^)|(?<=[\s'\"`]))/(?:usr|tmp|var|opt|home|root|etc|Users|private|Applications|Library|System|Volumes)(?:/[^\s:'\"`]+)+",
         "<path>",
         cleaned,
     )
@@ -5885,12 +5892,20 @@ def _run_local_c_syntax_check_impl(
         "-Wall",
         "-Wextra",
         "-fsyntax-only",
-        "-fno-diagnostics-show-caret",
     ]
     if compiler_name == "gcc":
-        cmd.extend(["-fmax-errors=5", "-finput-charset=UTF-8"])
+        cmd.extend(["-fmax-errors=5", "-finput-charset=UTF-8", "-fno-diagnostics-show-caret"])
     else:
-        cmd.append("-ferror-limit=5")
+        # clang / Apple Clang 不识别 GCC 专属的 -fno-diagnostics-show-caret（会报 unknown argument），改用 -fno-caret-diagnostics；
+        # 新版 clang 在 C99 下默认把隐式函数声明 / 整数转指针判为 error（gcc-13 仅 warning），这里显式降级为 warning 保持跨平台口径一致。
+        cmd.extend(
+            [
+                "-ferror-limit=5",
+                "-fno-caret-diagnostics",
+                "-Wno-error=implicit-function-declaration",
+                "-Wno-error=int-conversion",
+            ]
+        )
     cmd.append("-")
 
     popen_kwargs: dict[str, Any] = {
