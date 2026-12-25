@@ -19,7 +19,7 @@
 
 **[下载 Windows 免配置桌面版（Releases）→](https://github.com/Dieci-Faust/C-graph-design/releases/latest)** · [查看全部历史版本](https://github.com/Dieci-Faust/C-graph-design/releases)
 
-> 目前仅提供 **Windows x64** 预编译桌面包（`.exe` / 便携 `.zip`）；macOS / Linux 请按「方式二：源码运行」启动。
+> 已发布的 v0.7.0 仅提供 **Windows x64** 预编译桌面包（`.exe` / 便携 `.zip`）；macOS / Linux 请按「方式二：源码运行」启动，或用 `scripts/build_unix.sh` 在本机构建单文件可执行程序（下一次 `v*` tag 起，Release 流水线会在 Ubuntu / macOS runner 上分别构建 `linux-x64` / `macos-arm64` 原生包）。
 
 </div>
 
@@ -116,15 +116,16 @@ C-graph-design/
 │   ├── verify_v05.py           # 离线全链路契约与硬质量自检（43 项），--live / --textbook 提供真实模型回归
 │   ├── verify_stability.py     # 全链路稳定性、故障注入与安全回归门禁（133 项，Suites A–H）
 │   ├── verify_l2_gcc.py        # 可选：POSIX 本机 gcc 的真实 L2 语法体检与超时进程组清理验证（21 项；Windows 自动跳过）
-│   ├── verify_browser_e2e.py   # 可选：Playwright 无头 Chromium 全流程 E2E 冒烟（37 项；需先安装 playwright）
+│   ├── verify_browser_e2e.py   # 可选：Playwright 无头 Chromium 全流程 E2E 冒烟（38 项；需先安装 playwright）
 │   ├── benchmark_stability.py  # 多轮采样稳定性压测与 Prompt 防漂移对比（quick / textbook12 / full38；full33 为兼容别名）
 │   ├── build_exe.ps1           # Windows 单文件 .exe 构建（PyInstaller）
-│   └── package_release.ps1     # Release 打包、独立 .exe 与便携 ZIP 冒烟校验、SHA-256
+│   ├── package_release.ps1     # Windows Release 打包、独立 .exe 与便携 ZIP 冒烟校验、SHA-256
+│   └── build_unix.sh           # Linux / macOS 原生单文件可执行程序构建、tar.gz 便携包与冒烟校验（PyInstaller）
 ├── docs/
 │   └── preview.png             # 界面预览截图
 ├── .github/workflows/
-│   ├── ci.yml                  # GitHub Actions 离线契约、稳定性门禁与 Mock 压测 CI
-│   └── release.yml             # 打 v* tag 触发 Windows 发行包构建与 GitHub Release 发布
+│   ├── ci.yml                  # GitHub Actions 离线契约、稳定性门禁与 Mock 压测 CI（Ubuntu + macOS）
+│   └── release.yml             # 打 v* tag 触发 Windows / Linux / macOS 原生发行包构建与 GitHub Release 发布
 ├── launcher.py                 # Windows 桌面一键启动器入口（防多开复用 + 自动避让端口）
 ├── .env.example                # 环境变量配置模板（主/备通道、超时与 Mock 开关）
 ├── requirements.txt            # 核心运行依赖
@@ -197,9 +198,11 @@ python -m venv .venv
 
 启动后在浏览器访问：**http://127.0.0.1:8000**
 
-#### 4. 可选：本地自行打包 Windows `.exe`（仅 Windows）
+#### 4. 可选：本地自行打包单文件发行包（Windows / Linux / macOS）
 
-若需本地重新生成双击即用的桌面安装包（支持防多开自动复用、8000–8020 端口自动避让与外部 `skills/` 热读取）：
+若需本地重新生成桌面 / 单文件发行包（支持防多开自动复用、8000–8020 端口自动避让与外部 `skills/` 热读取）：
+
+**Windows（PowerShell）**：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
@@ -208,7 +211,19 @@ python -m venv .venv
 .\scripts\package_release.ps1 -Version "v0.7.0"
 ```
 
-> 打包产物 `C语起手式.exe` 默认被 `.gitignore` 忽略，统一通过 [GitHub Releases](https://github.com/Dieci-Faust/C-graph-design/releases) 分发。推送到 `main` 分支会触发 CI，推送 `v*` tag 会触发 Release 流水线（`windows-latest`）。
+**Linux / macOS（bash / zsh）**：使用同一份 `requirements-dev.txt` 依赖，一条命令完成 PyInstaller 单文件构建、隔离冒烟与 `tar.gz` 便携包：
+
+```bash
+pip install -r requirements-dev.txt
+bash scripts/build_unix.sh --version "v0.7.0"
+# 产物：dist/C-Scaffold 与 dist/release-v0.7.0/C-Scaffold-v0.7.0-<linux-x64|macos-arm64>.tar.gz
+#      同目录另生成 SHA256SUMS-<platform>.txt / RELEASE_NOTES-<platform>.md
+# 可选参数：--skip-smoke（跳过冒烟）  --no-package（只构建单文件可执行程序）
+```
+
+> Linux 产物以 glibc 2.35 为基线（Release 流水线在 `ubuntu-22.04` 上构建，可在 Ubuntu 22.04+ / Debian 12+ 运行）；macOS 产物未做 Apple 开发者签名与公证，首次运行可能被 Gatekeeper 拦截（对可执行文件执行 `xattr -dr com.apple.quarantine <可执行文件名>`，例如 `C-Scaffold-v0.7.0-macos-arm64` 或解压后的 `C-Scaffold`，或在 Finder 中右键 → 打开）。
+
+> 打包产物（`C语起手式.exe` / `dist/`）默认被 `.gitignore` 忽略，统一通过 [GitHub Releases](https://github.com/Dieci-Faust/C-graph-design/releases) 分发。推送到 `main` 分支会触发 CI（`verify` @ ubuntu-latest + `verify-macos` @ macos-latest），推送 `v*` tag 会触发 Release 流水线（`windows-latest` / `ubuntu-22.04` / `macos-latest`，各平台构建各自的原生包）。
 
 ---
 

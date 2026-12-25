@@ -1481,6 +1481,52 @@ def run_suite_g(runner: SuiteRunner) -> None:
         and "transfer-only-banner" in idx_src,
     )
 
+    # G11: Unix 打包与 CI/Release 契约（build_unix.sh 关键步骤；ci.yml 的 verify-macos；release.yml 的 build-unix）
+    build_unix_path = ROOT_DIR / "scripts" / "build_unix.sh"
+    build_unix_src = build_unix_path.read_text(encoding="utf-8") if build_unix_path.is_file() else ""
+    ci_src = (ROOT_DIR / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    rel_src = (ROOT_DIR / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    build_unix_syntax_ok = True
+    bash_bin = shutil.which("bash") if os.name != "nt" else None
+    if bash_bin and build_unix_path.is_file():
+        try:
+            probe = subprocess.run(
+                [bash_bin, "-n", str(build_unix_path)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            build_unix_syntax_ok = probe.returncode == 0
+        except Exception:
+            build_unix_syntax_ok = False
+    g11_ok = (
+        bool(build_unix_src)
+        and build_unix_syntax_ok
+        and "--onefile" in build_unix_src
+        and '--collect-data "certifi"' in build_unix_src
+        and "uvicorn.protocols.http.auto" in build_unix_src
+        and "anyio._backends._asyncio" in build_unix_src
+        and '--add-data "$ROOT_DIR/skills:skills"' in build_unix_src
+        and '--add-data "$ROOT_DIR/assets/app_icon.ico:assets"' in build_unix_src
+        and "/api/health" in build_unix_src
+        and "SHA256SUMS-" in build_unix_src
+        and "RELEASE_NOTES-" in build_unix_src
+        and "check_and_transfer.md" in build_unix_src
+        and "verify-macos" in ci_src
+        and "runs-on: macos-latest" in ci_src
+        and "build-unix" in rel_src
+        and "scripts/build_unix.sh" in rel_src
+        and "ubuntu-22.04" in rel_src
+        and "fail_on_unmatched_files: true" in rel_src
+    )
+    runner.check(
+        "G",
+        "G11",
+        "Unix 打包契约：build_unix.sh 含 certifi/uvicorn/anyio/图标/skills 冒烟与 SHA256；ci.yml 含 verify-macos；release.yml 含 build-unix（ubuntu-22.04 基线）",
+        g11_ok,
+        f"bash_syntax={build_unix_syntax_ok}, bash={'yes' if bash_bin else 'skip'}",
+    )
+
 
 def run_suite_h(runner: SuiteRunner) -> None:
     print("\n--- Suite H: 红队 3 轮安全、防泄密与回归防线 ---")
