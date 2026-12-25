@@ -19,11 +19,12 @@ C语起手式（C-Scaffold）全链路确定性回归与故障注入门禁（离
 from __future__ import annotations
 
 import argparse
-import inspect
+import io
 import ipaddress
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -1687,21 +1688,103 @@ def run_suite_h(runner: SuiteRunner) -> None:
         f"httpx={has_httpx}, tb_12_2_ok={tb_ok}",
     )
 
-    # H14: 编译器 --version 探测同样走进程组超时强杀，避免挂起的编译器包装脚本留下孤儿子进程
-    probe_src = inspect.getsource(app_module._probe_compiler_kind)
-    probe_ok = (
-        "Popen(" in probe_src
-        and "communicate(timeout=3.0)" in probe_src
-        and probe_src.count("_kill_process_tree(proc)") >= 2
-        and "start_new_session" in probe_src
-        and "TimeoutExpired" in probe_src
+    # H14: 编译器 --version 探测行为（用假进程替身，不依赖真实编译器）：
+    #      正常 banner 识别 gcc / clang；Popen 必须带进程组隔离参数；成功路径不调用清理；
+    #      超时必须调用 _kill_process_tree 清理并回退 fallback；超时 / 启动异常都不得写入探测缓存
+    class _FakeProbeProc:
+        def __init__(self, stdout: str = "", stderr: str = "", timeout_exc: bool = False) -> None:
+            self._stdout = stdout
+            self._stderr = stderr
+            self._timeout_exc = timeout_exc
+            self.pid = 424242
+            self.returncode = 0
+            self.stdout = io.StringIO()
+            self.stderr = io.StringIO()
+            self.waited = False
+
+        def communicate(self, timeout=None):
+            if self._timeout_exc:
+                raise subprocess.TimeoutExpired(cmd="gcc --version", timeout=timeout)
+            return self._stdout, self._stderr
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            self.waited = True
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    h14_keys = ("/fake/h14/gcc", "/fake/h14/clang", "/fake/h14/hang", "/fake/h14/missing")
+    h14_calls: list[dict[str, Any]] = []
+
+    def _h14_popen(proc_factory):
+        def _fake_popen(*_args, **kwargs):
+            h14_calls.append(dict(kwargs))
+            return proc_factory()
+
+        return _fake_popen
+
+    for _k in h14_keys:
+        app_module._COMPILER_KIND_CACHE.pop(_k, None)
+    try:
+        with patch.object(
+            app_module.subprocess,
+            "Popen",
+            _h14_popen(lambda: _FakeProbeProc(stdout="gcc (Ubuntu 11.4.0-1ubuntu1~22.04) 11.4.0")),
+        ), patch.object(app_module, "_kill_process_tree") as h14_kill_gcc:
+            h14_gcc = app_module._probe_compiler_kind(h14_keys[0], "gcc")
+            h14_gcc_kills = h14_kill_gcc.call_count
+        with patch.object(
+            app_module.subprocess,
+            "Popen",
+            _h14_popen(lambda: _FakeProbeProc(stderr="Apple clang version 15.0.0 (clang-1500.0.40.1)")),
+        ), patch.object(app_module, "_kill_process_tree") as h14_kill_clang:
+            h14_clang = app_module._probe_compiler_kind(h14_keys[1], "gcc")
+            h14_clang_kills = h14_kill_clang.call_count
+        h14_hang_proc = _FakeProbeProc(timeout_exc=True)
+        with patch.object(
+            app_module.subprocess, "Popen", _h14_popen(lambda: h14_hang_proc)
+        ), patch.object(app_module, "_kill_process_tree") as h14_kill:
+            h14_hang = app_module._probe_compiler_kind(h14_keys[2], "clang")
+            h14_kill_calls = h14_kill.call_count
+        h14_hang_cached = h14_keys[2] in app_module._COMPILER_KIND_CACHE
+
+        def _h14_raise_popen(*_args, **kwargs):
+            h14_calls.append(dict(kwargs))
+            raise FileNotFoundError("fake compiler vanished")
+
+        with patch.object(app_module.subprocess, "Popen", _h14_raise_popen):
+            h14_missing = app_module._probe_compiler_kind(h14_keys[3], "gcc")
+        h14_missing_cached = h14_keys[3] in app_module._COMPILER_KIND_CACHE
+    finally:
+        for _k in h14_keys:
+            app_module._COMPILER_KIND_CACHE.pop(_k, None)
+    if os.name == "nt":
+        h14_isolation_ok = bool(h14_calls) and all("creationflags" in c for c in h14_calls)
+    else:
+        h14_isolation_ok = bool(h14_calls) and all(c.get("start_new_session") is True for c in h14_calls)
+    h14_ok = (
+        h14_gcc == "gcc"
+        and h14_clang == "clang"
+        and h14_hang == "clang"
+        and h14_missing == "gcc"
+        and h14_kill_calls == 1
+        and h14_gcc_kills == 0
+        and h14_clang_kills == 0
+        and h14_hang_proc.waited is True
+        and h14_hang_cached is False
+        and h14_missing_cached is False
+        and h14_isolation_ok
     )
     runner.check(
         "H",
         "H14",
-        "编译器探测防孤儿进程：--version 探测使用 start_new_session，超时按进程组 _kill_process_tree 强杀",
-        probe_ok,
-        f"popen={'Popen(' in probe_src}, killpg={probe_src.count('_kill_process_tree(proc)')}, session={'start_new_session' in probe_src}",
+        "编译器探测行为：banner 识别 gcc/clang、Popen 带进程组隔离、成功不清理、超时 _kill_process_tree 清理并回退、失败不写缓存",
+        h14_ok,
+        f"gcc={h14_gcc}, clang={h14_clang}, hang={h14_hang}, missing={h14_missing}, kill={h14_kill_calls}, ok_kills={h14_gcc_kills}/{h14_clang_kills}, waited={h14_hang_proc.waited}, cached={h14_hang_cached}/{h14_missing_cached}, isolation={h14_isolation_ok}",
     )
 
 

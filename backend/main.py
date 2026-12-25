@@ -5233,9 +5233,11 @@ def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
     else:
         popen_kwargs["start_new_session"] = True
     proc: subprocess.Popen[str] | None = None
+    probe_ok = False
     try:
         proc = subprocess.Popen([compiler_path, "--version"], **popen_kwargs)
         stdout, stderr = proc.communicate(timeout=3.0)
+        probe_ok = True
         banner = ((stdout or "") + "\n" + (stderr or "")).lower()
         if "clang" in banner:
             detected = "clang"
@@ -5262,7 +5264,9 @@ def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
                         stream.close()
                     except OSError:
                         pass
-    _COMPILER_KIND_CACHE[compiler_path] = detected
+    # 仅在探测真正完成时写入缓存；超时 / 异常属于瞬时失败，缓存 fallback 会在编译器恢复或替换后长期给出错误类型
+    if probe_ok:
+        _COMPILER_KIND_CACHE[compiler_path] = detected
     return detected
 
 

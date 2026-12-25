@@ -24,6 +24,9 @@ Thumbs.db
 *.tmp
 reports/
 
+# Private course-design deliverables (personal info; NEVER commit)
+docs/course_design/
+
 # PyInstaller build outputs & local executables (distribute via GitHub Releases)
 build/
 dist/

@@ -46,9 +46,9 @@
 </details>
 
 <details>
-<summary>点击查看 v0.7.0 界面预览</summary>
+<summary>点击查看 v0.7.0 界面预览（离线演示模式截图）</summary>
 
-![C语起手式工作台](./docs/preview.png)
+![C语起手式工作台（离线演示模式）](./docs/preview.png)
 
 </details>
 
@@ -115,6 +115,8 @@ C-graph-design/
 ├── scripts/
 │   ├── verify_v05.py           # 离线全链路契约与硬质量自检（43 项），--live / --textbook 提供真实模型回归
 │   ├── verify_stability.py     # 全链路稳定性、故障注入与安全回归门禁（130 项，Suites A–H）
+│   ├── verify_l2_gcc.py        # 可选：POSIX 本机 gcc 的真实 L2 语法体检与超时进程组清理验证（21 项；Windows 自动跳过）
+│   ├── verify_browser_e2e.py   # 可选：Playwright 无头 Chromium 全流程 E2E 冒烟（37 项；需先安装 playwright）
 │   ├── benchmark_stability.py  # 多轮采样稳定性压测与 Prompt 防漂移对比（quick / textbook12 / full33）
 │   ├── build_exe.ps1           # Windows 单文件 .exe 构建（PyInstaller）
 │   └── package_release.ps1     # Release 打包、独立 .exe 与便携 ZIP 冒烟校验、SHA-256
@@ -243,6 +245,17 @@ python -X utf8 scripts/benchmark_stability.py --suite quick --runs 1 --mock
 
 # 启动服务（Mock 演示）
 MOCK_MODE=true python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+**可选专项验证（不进入 CI 默认门禁）**：
+
+```bash
+# 1. 真实 gcc L2 语法体检 + 超时进程组清理（仅 POSIX；需本机 gcc / pgrep / pkill；Windows 自动 SKIP）
+python -X utf8 scripts/verify_l2_gcc.py
+
+# 2. 无头 Chromium 全流程 E2E（mock 模式；需先 pip install playwright && python -m playwright install chromium）
+python -X utf8 scripts/verify_browser_e2e.py
+python -X utf8 scripts/verify_browser_e2e.py --update-preview   # 顺带用本次全页截图更新 docs/preview.png
 ```
 
 > 说明：`verify_v05.py` 与 `verify_stability.py` 是离线契约 / 稳定性门禁；真实模型的 Pass@1 / Pass@2 / 延迟数据请以 `benchmark_stability.py` 在 `reports/` 下生成的采样报告为准（`reports/` 已被 `.gitignore` 忽略）。
