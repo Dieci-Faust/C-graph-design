@@ -956,7 +956,46 @@ def _reject_json_constant(val: str) -> Any:
     raise ValueError(f"JSON 不允许非标准数值: {val}")
 
 
+MAX_JSON_NESTING_DEPTH = 64
+
+
+def _check_json_nesting_depth(
+    text: str,
+    *,
+    start: int = 0,
+    max_depth: int = MAX_JSON_NESTING_DEPTH,
+    stop_at_root_close: bool = False,
+) -> None:
+    """线性预检 JSON 容器（{}/[]）嵌套深度（尊重字符串转义），防跨平台 C 栈差异绕过递归限制。"""
+    depth = 0
+    in_str = False
+    escaped = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{" or ch == "[":
+            depth += 1
+            if depth > max_depth:
+                raise ValueError("JSON 嵌套层数超出限制")
+        elif ch == "}" or ch == "]":
+            if depth > 0:
+                depth -= 1
+            if stop_at_root_close and depth == 0:
+                return
+
+
 def _strict_json_loads(text: str) -> dict[str, Any]:
+    if text.lstrip().startswith(("{", "[")):
+        _check_json_nesting_depth(text)
     try:
         data = json.loads(
             text,
@@ -1058,6 +1097,7 @@ def _extract_json_payload(raw_text: str) -> dict[str, Any]:
         if start == -1:
             break
         attempts += 1
+        _check_json_nesting_depth(raw_text, start=start, stop_at_root_close=True)
         try:
             obj, end = decoder.raw_decode(raw_text, start)
         except RecursionError as exc:

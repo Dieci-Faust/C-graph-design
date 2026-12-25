@@ -1591,23 +1591,32 @@ def run_suite_h(runner: SuiteRunner) -> None:
         f"((0))={v_0}, ((1))={v_1}, big={v_big}",
     )
 
-    # H08: 深层嵌套 JSON 抛 ValueError（绝不栈溢出 RecursionError）
+    # H08: 跨平台显式 JSON 嵌套深度护栏（对象/数组/前置说明均抛 ValueError，字符串内左花括号不误伤）
+    def _h08_outcome(payload: str) -> str:
+        try:
+            app_module._extract_json_payload(payload)
+            return "no_error"
+        except RecursionError:
+            return "RecursionError"
+        except ValueError:
+            return "ValueError"
+        except Exception as exc:  # noqa: BLE001
+            return type(exc).__name__
+
     deep_json = '{"a":' * 3000 + "1" + "}" * 3000
-    h08_outcome = "no_error"
-    try:
-        app_module._extract_json_payload(deep_json)
-    except RecursionError:
-        h08_outcome = "RecursionError"
-    except ValueError:
-        h08_outcome = "ValueError"
-    except Exception as exc:  # noqa: BLE001
-        h08_outcome = type(exc).__name__
+    deep_arr = '{"a":' + "[" * 200 + "1" + "]" * 200 + "}"
+    deep_prose = "说明：" + '{"a":' * 200 + "1" + "}" * 200
+    safe_str_braces = '{"s": "' + "{" * 200 + '"}'
+    h08_obj = _h08_outcome(deep_json)
+    h08_arr = _h08_outcome(deep_arr)
+    h08_prose = _h08_outcome(deep_prose)
+    h08_safe = _h08_outcome(safe_str_braces)
     runner.check(
         "H",
         "H08",
-        "JSON 解析防 DoS：3000 层嵌套 JSON 抛出 ValueError 而非 RecursionError",
-        h08_outcome == "ValueError",
-        f"raised={h08_outcome}",
+        "JSON 解析防 DoS：对象/数组/前置说明深层嵌套显式抛 ValueError（跨平台），字符串内 { 不误伤",
+        h08_obj == "ValueError" and h08_arr == "ValueError" and h08_prose == "ValueError" and h08_safe == "no_error",
+        f"obj={h08_obj}, arr={h08_arr}, prose={h08_prose}, safe_str={h08_safe}",
     )
 
     # H09: SSRF IP 封禁覆盖 NAT64 / IPv4-compatible / 云元数据，并放行全部 5 个内置预设 URL
