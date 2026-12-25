@@ -13,8 +13,9 @@ C语起手式（C-Scaffold）多轮重复采样稳定性压测 & Prompt 防漂�
   # 2) 使用 .env 中已配置的真实模型跑教材 12 题 × 3 轮压测（智谱/DeepSeek 推荐）
   .venv\\Scripts\\python.exe -X utf8 scripts/benchmark_stability.py --suite textbook12 --runs 3 --cooldown 0.5
 
-  # 3) 全 11 章 33 题 + 2 护栏标准基准集压测（Pollinations 免费通道可配 --cooldown 46）
-  .venv\\Scripts\\python.exe -X utf8 scripts/benchmark_stability.py --suite full33 --runs 3 --cooldown 0.5
+  # 3) 全 11 章 38 题 + 2 护栏标准基准集压测（Pollinations 免费通道可配 --cooldown 46）
+  .venv\\Scripts\\python.exe -X utf8 scripts/benchmark_stability.py --suite full38 --runs 3 --cooldown 0.5
+  #    旧名 full33 仍作为同一题集（当前课本习题库全量）的兼容别名保留
 
   # 4) Prompt 调优后与基线 JSON 做防漂移对比（出现退化题直接告警）
   .venv\\Scripts\\python.exe -X utf8 scripts/benchmark_stability.py --suite textbook12 --runs 3 --compare reports/baseline.json --fail-on-regression
@@ -51,8 +52,12 @@ client = TestClient(app_module.app, base_url="http://127.0.0.1")
 
 
 # ============================================================================
-# 1. 基准题集定义（quick / textbook12 / full33）
+# 1. 基准题集定义（quick / textbook12 / full38，旧名 full33 兼容别名）
 # ============================================================================
+# 全量课本习题集名称随题库规模自动生成（当前 38 题），避免题量变化后名称失真。
+FULL_SUITE_NAME = f"full{len(TEXTBOOK_EXERCISES)}"
+LEGACY_FULL_SUITE_ALIAS = "full33"
+
 GUARD_CASES: list[dict[str, Any]] = [
     {
         "id": "guard-01",
@@ -162,7 +167,7 @@ def load_suite_cases(suite_name: str, limit: int = 0) -> list[dict[str, Any]]:
         cases = QUICK_NORMAL + GUARD_CASES
     elif suite_name == "textbook12":
         cases = TEXTBOOK10_NORMAL + GUARD_CASES
-    elif suite_name == "full33":
+    elif suite_name in (FULL_SUITE_NAME, LEGACY_FULL_SUITE_ALIAS):
         full_normal = [
             {
                 "id": ex["id"],
@@ -729,7 +734,12 @@ def render_markdown_report(report: dict[str, Any], diff: dict[str, Any] | None =
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="C语起手式多轮重复采样稳定性压测与 Prompt 防漂移工具")
-    parser.add_argument("--suite", choices=("quick", "textbook12", "full33"), default="quick", help="基准题集")
+    parser.add_argument(
+        "--suite",
+        choices=("quick", "textbook12", FULL_SUITE_NAME, LEGACY_FULL_SUITE_ALIAS),
+        default="quick",
+        help=f"基准题集（{FULL_SUITE_NAME}=全部 {len(TEXTBOOK_EXERCISES)} 道课本习题；{LEGACY_FULL_SUITE_ALIAS} 为同一题集的旧别名）",
+    )
     parser.add_argument("--runs", type=int, default=3, help="每题连续重复采样轮次（默认 3）")
     parser.add_argument("--limit", type=int, default=0, help="可选：只跑前 N 题便于快速调试")
     parser.add_argument("--cooldown", type=float, default=0.0, help="相邻请求间隔秒数（Pollinations 建议 46，智谱/DeepSeek 建议 0.3~0.5）")
@@ -742,9 +752,13 @@ def main() -> int:
     parser.add_argument("--tag", type=str, default="", help="可选：报告文件名自定义标签（如 deepseek_v1）")
     parser.add_argument("--compare", type=str, default="", help="可选：与历史基线 JSON 报告对比防 Prompt 漂移")
     parser.add_argument("--fail-on-regression", action="store_true", help="对比出现退化题、元数据不一致或防泄密违例时返回非零退出码")
-    parser.add_argument("--allow-metadata-mismatch", action="store_true", help="允许 --fail-on-regression 忽略题集或采样轮次不一致")
+    parser.add_argument("--allow-metadata-mismatch", action="store_true", help="允许 --fail-on-regression 忽略题集或采样轮次不一致（例如旧的 full33 基线报告与新的 full38 报告对比）")
     parser.add_argument("--diff-only", nargs=2, metavar=("BASELINE_JSON", "CANDIDATE_JSON"), help="仅离线对比两份历史 JSON 报告")
     args = parser.parse_args()
+
+    if args.suite == LEGACY_FULL_SUITE_ALIAS and LEGACY_FULL_SUITE_ALIAS != FULL_SUITE_NAME:
+        print(f"[NOTE] --suite {LEGACY_FULL_SUITE_ALIAS} 为兼容旧别名，已按当前全量课本习题集 {FULL_SUITE_NAME} 执行。")
+        args.suite = FULL_SUITE_NAME
 
     def _load_report(path: Path, role: str) -> dict[str, Any]:
         if not path.is_file():

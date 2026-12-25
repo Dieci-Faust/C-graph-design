@@ -6,7 +6,7 @@ C语起手式（C-Scaffold）全链路确定性回归与故障注入门禁（离
   Suite B — 故障注入测试桩（/api/scaffold、/api/check、/api/transfer 的 429/504/502/422/503/主备切换/兜底护航）
   Suite C — 硬质量校验与防泄密对抗矩阵（引号内挖空、C++ 混入、return 0、纯提示 printf、缺函数体、编号错位、拒答强清空）
   Suite D — 3 道高频卡点内置练习的「等价写法放行 + 典型陷阱反例拦截」核查矩阵
-  Suite E — skills/*.md 规则文件与 33 道第 4 版课本习题库静态健康门禁
+  Suite E — skills/*.md 规则文件与 38 道第 4 版课本习题库静态健康门禁
   Suite F — L1.5 C99 常见陷阱 0-Token 静态扫描矩阵 + 错题本/复盘导出前端门禁
   Suite G — P0 审计缺陷回归门禁（资源回退 / 核查严审 / 连接释放 / 打包契约）
   Suite H — 红队 3 轮安全、防泄密与回归防线
@@ -582,12 +582,14 @@ def run_suite_b(runner: SuiteRunner) -> None:
             r_mock_ai.status_code == 200 and r_mock_ai.headers.get("X-Transfer-Mode") == "ai-mock",
         )
 
-    # B24: 全 11 章课本习题连续 3 次「换一道」去重覆盖率 100%
+    # B24: 全 11 章课本习题逐题「换一道」去重覆盖率 100%（每章 3~4 题全部轮换一遍）
     all_chapters_dedup_ok = True
     dedup_detail = ""
+    total_tb_calls = 0
     for ch_title in VALID_CHAPTERS:
+        ch_size = sum(1 for ex in TEXTBOOK_EXERCISES if ex["chapter"] == ch_title)
         seen_ids: list[str] = []
-        for _ in range(3):
+        for _ in range(max(ch_size, 3)):
             r_tb = client.post(
                 "/api/transfer",
                 json={"chapter": ch_title, "problem": "测试迁移", "mode": "textbook", "exclude_ids": seen_ids},
@@ -596,6 +598,7 @@ def run_suite_b(runner: SuiteRunner) -> None:
                 all_chapters_dedup_ok = False
                 dedup_detail = f"{ch_title} HTTP {r_tb.status_code}"
                 break
+            total_tb_calls += 1
             eid = r_tb.json().get("exercise_id", "")
             if not eid or eid in seen_ids:
                 all_chapters_dedup_ok = False
@@ -607,9 +610,9 @@ def run_suite_b(runner: SuiteRunner) -> None:
     runner.check(
         "B",
         "B24",
-        "Transfer 课本习题全 11 章连续 3 次「换一道」零重复、零报错",
+        "Transfer 课本习题全 11 章逐题「换一道」零重复、零报错",
         all_chapters_dedup_ok,
-        dedup_detail or "11 章 × 3 题 = 33 题全部去重覆盖",
+        dedup_detail or f"11 章 × 每章题量 = {total_tb_calls} 次调用全部唯一",
     )
 
 
@@ -849,10 +852,10 @@ def run_suite_d(runner: SuiteRunner) -> None:
 
 
 # ============================================================================
-# Suite E: skills/*.md 规则文件与 33 道课本习题库静态健康门禁
+# Suite E: skills/*.md 规则文件与 38 道课本习题库静态健康门禁
 # ============================================================================
 def run_suite_e(runner: SuiteRunner) -> None:
-    print("\n--- Suite E: 规则文件与 33 道第 4 版课本习题库静态健康门禁 ---")
+    print("\n--- Suite E: 规则文件与 38 道第 4 版课本习题库静态健康门禁 ---")
 
     skills_dir = ROOT_DIR / "skills"
     required_skills = ("SKILL.md", "syllabus_rules.md", "examples.md", "check_and_transfer.md")
@@ -880,8 +883,8 @@ def run_suite_e(runner: SuiteRunner) -> None:
     runner.check(
         "E",
         "E06",
-        "课本习题库规模：恰好收录 33 道第 4 版课后习题（每章 3 题）",
-        len(TEXTBOOK_EXERCISES) == 33,
+        "课本习题库规模：恰好收录 38 道第 4 版课后习题（33 道基础题 + 5 道细则补齐题）",
+        len(TEXTBOOK_EXERCISES) == 38,
         f"count={len(TEXTBOOK_EXERCISES)}",
     )
 
@@ -909,8 +912,10 @@ def run_suite_e(runner: SuiteRunner) -> None:
     runner.check(
         "E",
         "E07",
-        "课本习题库均衡性：11 大章每章均包含 3 道习题且无重复 ID",
-        all(cnt == 3 for cnt in chapter_counts.values()) and not dup_ids,
+        "课本习题库均衡性：11 大章每章 3~4 道习题（6 章 3 道 + 5 个补齐章节 4 道）且无重复 ID",
+        all(cnt in (3, 4) for cnt in chapter_counts.values())
+        and sum(chapter_counts.values()) == len(TEXTBOOK_EXERCISES)
+        and not dup_ids,
         f"min={min(chapter_counts.values())}, max={max(chapter_counts.values())}, dups={len(dup_ids)}",
     )
 
@@ -960,6 +965,23 @@ def run_suite_e(runner: SuiteRunner) -> None:
         and r_hl.headers["content-type"].startswith("text/javascript")
         and len(r_hl.content) > 50_000,
         f"bytes={len(r_hl.content)}",
+    )
+
+    # E12: 全部细则均被课本习题 topics 并集覆盖（不再有“完全无题可出、只能回退”的细则）
+    all_topic_ids = [t["id"] for ch in CHAPTER_DEFINITIONS for t in ch["topics"]]
+    covered_topic_ids = {tid for ex in TEXTBOOK_EXERCISES for tid in ex["topics"]}
+    uncovered = [tid for tid in all_topic_ids if tid not in covered_topic_ids]
+    single_topic_covered = sorted(
+        {ex["topics"][0] for ex in TEXTBOOK_EXERCISES if len(ex["topics"]) == 1}
+    )
+    runner.check(
+        "E",
+        "E12",
+        f"细则覆盖：全部 {len(all_topic_ids)} 项细则均至少有 1 道课本习题的 topics 包含它（topics 并集全覆盖）",
+        not uncovered,
+        f"covered={len(all_topic_ids) - len(uncovered)}/{len(all_topic_ids)}, "
+        f"single_topic_covered_topics={len(single_topic_covered)}/{len(all_topic_ids)}"
+        + (f", missing={uncovered}" if uncovered else ""),
     )
 
 
