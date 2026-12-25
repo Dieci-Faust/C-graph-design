@@ -2,10 +2,11 @@
 
 用法（POSIX，需本机已安装 gcc 与 pgrep/pkill）：
   python -X utf8 scripts/verify_l2_gcc.py
-Windows 上自动跳过（退出码 0）；Linux/macOS 上未找到白名单 gcc 时也会跳过。
+Windows 上自动跳过（退出码 0）；未找到白名单 gcc 或探测到实际为 clang（如 macOS /usr/bin/gcc 实为 Apple Clang）时也会跳过。
 """
 from __future__ import annotations
 
+import argparse
 import os
 import shutil
 import subprocess
@@ -13,6 +14,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+ARG_PARSER = argparse.ArgumentParser(description="真实 gcc L2 语法体检与超时进程组清理验证（POSIX，可选，不进入 CI 默认门禁）")
+ARG_PARSER.parse_args()
 
 REPO = Path(__file__).resolve().parent.parent
 os.chdir(REPO)
@@ -47,8 +51,11 @@ name, path = m._find_safe_compiler()
 if name != "gcc" or not path:
     print(f"[SKIP] 未在安全 PATH 中找到 gcc（当前 name={name!r}）；本脚本仅针对 gcc 实测，跳过。")
     sys.exit(0)
-check("compiler found", name == "gcc" and bool(path), f"name={name} path={path}")
 kind = m._probe_compiler_kind(path, name)
+if kind != "gcc":
+    print(f"[SKIP] 探测到编译器实际类型为 {kind!r}（如 macOS 的 /usr/bin/gcc 实为 Apple Clang）；本脚本仅针对 gcc 实测，跳过。")
+    sys.exit(0)
+check("compiler found", name == "gcc" and bool(path), f"name={name} path={path}")
 check("probe kind == gcc", kind == "gcc", f"kind={kind}")
 
 # --- 2. direct compile scenarios ------------------------------------------

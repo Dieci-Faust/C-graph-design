@@ -24,16 +24,16 @@ import time
 import urllib.request
 from pathlib import Path
 
+ARG_PARSER = argparse.ArgumentParser(description="C语起手式无头浏览器 E2E 冒烟（mock 模式）")
+ARG_PARSER.add_argument("--update-preview", action="store_true", help="把本次全页截图写入 docs/preview.png")
+ARG_PARSER.add_argument("--port", type=int, default=0, help="调试用端口（默认 0 = 自动挑选空闲端口）")
+ARGS = ARG_PARSER.parse_args()
+
 try:
     from playwright.sync_api import sync_playwright
 except ImportError:  # pragma: no cover - 可选依赖
     print("[SKIP] 未安装 playwright（pip install playwright && python -m playwright install chromium），跳过浏览器 E2E。")
     sys.exit(0)
-
-ARG_PARSER = argparse.ArgumentParser(description="C语起手式无头浏览器 E2E 冒烟（mock 模式）")
-ARG_PARSER.add_argument("--update-preview", action="store_true", help="把本次全页截图写入 docs/preview.png")
-ARG_PARSER.add_argument("--port", type=int, default=0, help="调试用端口（默认 0 = 自动挑选空闲端口）")
-ARGS = ARG_PARSER.parse_args()
 
 REPO = Path(__file__).resolve().parent.parent
 os.chdir(REPO)
@@ -83,20 +83,37 @@ srv = subprocess.Popen(
     cwd=str(REPO), env=env, stdout=log_fh, stderr=subprocess.STDOUT,
 )
 
+pw = None
+browser = None
+keep_tmp = False
+
 try:
     deadline = time.time() + 40
     health = None
+    # 显式禁用代理：避免 HTTP_PROXY 环境变量把 127.0.0.1 健康检查转发到代理
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(f"{BASE}/api/health", timeout=2) as resp:
+            with opener.open(f"{BASE}/api/health", timeout=2) as resp:
                 health = json.loads(resp.read().decode("utf-8"))
                 break
         except Exception:
             time.sleep(0.4)
     check("server health OK (mock)", bool(health) and health.get("mock_mode") is True and health.get("version") == EXPECTED_APP_VERSION, f"version={health.get('version') if health else None} expected={EXPECTED_APP_VERSION} mock={health.get('mock_mode') if health else None}")
 
+    # 把 Playwright 自身的临时目录（profile / artifacts）也收拢到 TMP_DIR 之下，失败时随 TMP_DIR 一并清理
+    pw_tmp = TMP_DIR / "pw_tmp"
+    pw_tmp.mkdir(parents=True, exist_ok=True)
+    os.environ["TMPDIR"] = str(pw_tmp)
+    os.environ["TMP"] = str(pw_tmp)
+    os.environ["TEMP"] = str(pw_tmp)
+    tempfile.tempdir = str(pw_tmp)
     pw = sync_playwright().start()
-    browser = pw.chromium.launch(args=["--no-sandbox"])
+    try:
+        browser = pw.chromium.launch(args=["--no-sandbox"])
+    except Exception as exc:  # 未执行 python -m playwright install chromium 等情况：按可选依赖跳过
+        print(f"[SKIP] 无法启动 Chromium（请先执行 python -m playwright install chromium）：{exc}", flush=True)
+        sys.exit(0)
     context = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", accept_downloads=True)
     page = context.new_page()
 
@@ -299,23 +316,32 @@ try:
     if console_warnings:
         print("CONSOLE WARNINGS:", json.dumps(console_warnings[:10], ensure_ascii=False), flush=True)
 
-    browser.close()
-    pw.stop()
+    failed = [r for r in results if not r[1]]
+    if failed:
+        keep_tmp = True
+    if not failed and ARGS.update_preview:
+        shutil.copyfile(PREVIEW_FULL, REPO / "docs" / "preview.png")
+        print(f"[INFO] 已用本次全页截图更新 docs/preview.png（{PREVIEW_FULL.stat().st_size} bytes）", flush=True)
+    print(f"\n=== browser E2E: {len(results) - len(failed)}/{len(results)} passed ===", flush=True)
+    sys.exit(1 if failed else 0)
 finally:
+    if browser is not None:
+        try:
+            browser.close()
+        except Exception:
+            pass
+    if pw is not None:
+        try:
+            pw.stop()
+        except Exception:
+            pass
     srv.terminate()
     try:
         srv.wait(timeout=8)
     except Exception:
         srv.kill()
     log_fh.close()
-
-failed = [r for r in results if not r[1]]
-if not failed and ARGS.update_preview:
-    shutil.copyfile(PREVIEW_FULL, REPO / "docs" / "preview.png")
-    print(f"[INFO] 已用本次全页截图更新 docs/preview.png（{PREVIEW_FULL.stat().st_size} bytes）", flush=True)
-print(f"\n=== browser E2E: {len(results) - len(failed)}/{len(results)} passed ===", flush=True)
-if failed:
-    print(f"[INFO] 临时目录保留用于排查：{TMP_DIR}", flush=True)
-else:
-    shutil.rmtree(TMP_DIR, ignore_errors=True)
-sys.exit(1 if failed else 0)
+    if keep_tmp:
+        print(f"[INFO] 临时目录保留用于排查：{TMP_DIR}", flush=True)
+    else:
+        shutil.rmtree(TMP_DIR, ignore_errors=True)
