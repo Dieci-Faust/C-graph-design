@@ -24,6 +24,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -980,9 +981,9 @@ def run_suite_f(runner: SuiteRunner) -> None:
         "    return 0;\n}\n"
     )
 
-    def _post_check(answers: dict[str, str]) -> dict[str, Any]:
+    def _post_check_raw(answers: dict[str, str]) -> Any:
         with patch.dict(os.environ, {"MOCK_MODE": "true"}):
-            resp = client.post(
+            return client.post(
                 "/api/check",
                 json={
                     "chapter": "第6章 回顾数据类型和表达式",
@@ -991,7 +992,9 @@ def run_suite_f(runner: SuiteRunner) -> None:
                     "answers": answers,
                 },
             )
-            return resp.json()
+
+    def _post_check(answers: dict[str, str]) -> dict[str, Any]:
+        return _post_check_raw(answers).json()
 
     # F01: if 条件误写单等号赋值 =
     b_eq = _post_check({"1": 'scanf("%d", &x)', "2": "x = 1", "3": "1.0 / 5"})
@@ -1035,7 +1038,7 @@ def run_suite_f(runner: SuiteRunner) -> None:
         it1_a.get("feedback", "")[:36],
     )
 
-    def _post_custom_check(chapter: str, skeleton: str, answers: dict[str, str]) -> dict[str, Any]:
+    def _post_custom_check_raw(chapter: str, skeleton: str, answers: dict[str, str]) -> Any:
         with patch.dict(os.environ, {"MOCK_MODE": "true"}):
             return client.post(
                 "/api/check",
@@ -1045,7 +1048,10 @@ def run_suite_f(runner: SuiteRunner) -> None:
                     "skeleton_code": skeleton,
                     "answers": answers,
                 },
-            ).json()
+            )
+
+    def _post_custom_check(chapter: str, skeleton: str, answers: dict[str, str]) -> dict[str, Any]:
+        return _post_custom_check_raw(chapter, skeleton, answers).json()
 
     # F03b: scanf 在骨架外、空位仅填标量参数
     skel_scanf_arg = (
@@ -1120,13 +1126,14 @@ def run_suite_f(runner: SuiteRunner) -> None:
         '    scanf("%d", /* [空1: 直接传指针 p] */ ______);\n'
         '    scanf("%d", /* [空2: 指针偏移] */ ______);\n}\n'
     )
-    r_f03f = _post_custom_check("第8章 指针", skel_ptr_scanf, {"1": "p", "2": "a + 1"})
+    resp_f03f = _post_custom_check_raw("第8章 指针", skel_ptr_scanf, {"1": "p", "2": "a + 1"})
+    r_f03f = resp_f03f.json()
     runner.check(
         "F",
         "F03f",
         "L1.5 防误杀：已声明指针 int *p 与指针偏移 a + 1 放行不误报",
-        r_f03f.get("check_source") != "precheck",
-        f"check_source={r_f03f.get('check_source')}",
+        resp_f03f.status_code == 200 and r_f03f.get("check_source") == "mock",
+        f"HTTP {resp_f03f.status_code}, check_source={r_f03f.get('check_source')}",
     )
 
     # F04: double 赋值行中整数常量相除 1 / 5
@@ -1144,22 +1151,24 @@ def run_suite_f(runner: SuiteRunner) -> None:
     )
 
     # F05..F08: 零误杀回归（合法等价写法全部放行至 L3，不被 L1.5 误拦）
-    b_ok = _post_check({"1": 'scanf("%d", &x)', "2": "x == 1", "3": "1.0 / 5 * x"})
+    resp_ok = _post_check_raw({"1": 'scanf("%d", &x)', "2": "x == 1", "3": "1.0 / 5 * x"})
+    b_ok = resp_ok.json()
     runner.check(
         "F",
         "F05",
         "L1.5 防误杀：合法 &x / x == 1 / 1.0 / 5 正常放行至 L3",
-        b_ok.get("check_source") != "precheck",
-        f"check_source={b_ok.get('check_source')}",
+        resp_ok.status_code == 200 and b_ok.get("check_source") == "mock",
+        f"HTTP {resp_ok.status_code}, check_source={b_ok.get('check_source')}",
     )
 
-    b_idiom = _post_check({"1": 'scanf("%s", str)', "2": "(x = getchar()) != EOF", "3": "4 / 2 * 1.0"})
+    resp_idiom = _post_check_raw({"1": 'scanf("%s", str)', "2": "(x = getchar()) != EOF", "3": "4 / 2 * 1.0"})
+    b_idiom = resp_idiom.json()
     runner.check(
         "F",
         "F06",
         "L1.5 防误杀：放行 scanf %s 字符串、((x = getchar()) != EOF) 惯用法与整除 4/2",
-        b_idiom.get("check_source") != "precheck",
-        f"check_source={b_idiom.get('check_source')}",
+        resp_idiom.status_code == 200 and b_idiom.get("check_source") == "mock",
+        f"HTTP {resp_idiom.status_code}, check_source={b_idiom.get('check_source')}",
     )
 
     # F07: 内置练习保持 practice-rule 精准反例不被 L1.5 抢答
@@ -1331,9 +1340,11 @@ def run_suite_g(runner: SuiteRunner) -> None:
         "G",
         "G04",
         "核查匹配护栏：内置题骨架不同或缺少必备细则时不走 practice-rule",
-        r_diff_skel.json().get("check_source") != "practice-rule"
-        and r_missing_topic.json().get("check_source") != "practice-rule",
-        f"diff={r_diff_skel.json().get('check_source')}, missing_topic={r_missing_topic.json().get('check_source')}",
+        r_diff_skel.status_code == 200
+        and r_missing_topic.status_code == 200
+        and r_diff_skel.json().get("check_source") == "mock"
+        and r_missing_topic.json().get("check_source") == "mock",
+        f"diff={r_diff_skel.status_code}/{r_diff_skel.json().get('check_source')}, missing_topic={r_missing_topic.status_code}/{r_missing_topic.json().get('check_source')}",
     )
 
     # G05: L1.5 静态拦截触发时不白 fork 本地 gcc/clang
@@ -1690,16 +1701,23 @@ def run_suite_h(runner: SuiteRunner) -> None:
 
     # H14: 编译器 --version 探测行为（用假进程替身，不依赖真实编译器）：
     #      正常 banner 识别 gcc / clang 且结果写入缓存；Popen 必须带 text/encoding 与进程组隔离参数；成功路径不调用清理；
-    #      超时必须带有限 timeout、调用 _kill_process_tree 清理并回退传入的 fallback；Popen 启动异常回退 fallback；
-    #      超时 / 启动异常都不得写入探测缓存（防缓存投毒）
+    #      超时必须带有限 timeout、调用 _kill_process_tree(h14_hang_proc) 清理并回退传入的 fallback；
+    #      非零退出码 / 超时 / 启动异常都不得写入探测缓存（防缓存投毒）；所有子进程管道均须在 finally 关闭
     class _FakeProbeProc:
-        def __init__(self, stdout: str = "", stderr: str = "", timeout_exc: bool = False, binary: bool = False) -> None:
+        def __init__(
+            self,
+            stdout: str = "",
+            stderr: str = "",
+            timeout_exc: bool = False,
+            binary: bool = False,
+            returncode: int = 0,
+        ) -> None:
             self._stdout = stdout
             self._stderr = stderr
             self._timeout_exc = timeout_exc
             self._binary = binary
             self.pid = 424242
-            self.returncode = 0
+            self.returncode = returncode
             self.stdout = io.StringIO()
             self.stderr = io.StringIO()
             self.waited = False
@@ -1723,13 +1741,16 @@ def run_suite_h(runner: SuiteRunner) -> None:
         def kill(self):
             self.returncode = -9
 
-    h14_keys = ("/fake/h14/gcc", "/fake/h14/clang", "/fake/h14/hang", "/fake/h14/missing")
+    h14_keys = ("/fake/h14/gcc", "/fake/h14/clang", "/fake/h14/hang", "/fake/h14/missing", "/fake/h14/fail")
     h14_calls: list[dict[str, Any]] = []
+    h14_procs: list[_FakeProbeProc] = []
 
     def _h14_popen(proc_factory):
         def _fake_popen(*_args, **kwargs):
             h14_calls.append(dict(kwargs))
-            return proc_factory(kwargs)
+            proc = proc_factory(kwargs)
+            h14_procs.append(proc)
+            return proc
 
         return _fake_popen
 
@@ -1779,6 +1800,11 @@ def run_suite_h(runner: SuiteRunner) -> None:
         ), patch.object(app_module, "_kill_process_tree") as h14_kill:
             h14_hang = app_module._probe_compiler_kind(h14_keys[2], "fallback-from-hang")
             h14_kill_calls = h14_kill.call_count
+            try:
+                h14_kill.assert_called_once_with(h14_hang_proc)
+                h14_hang_kill_exact = True
+            except AssertionError:
+                h14_hang_kill_exact = False
         h14_hang_cached = h14_keys[2] in app_module._COMPILER_KIND_CACHE
         h14_hang_timeout = h14_hang_proc.last_timeout
 
@@ -1789,15 +1815,31 @@ def run_suite_h(runner: SuiteRunner) -> None:
         with patch.object(app_module.subprocess, "Popen", _h14_raise_popen):
             h14_missing = app_module._probe_compiler_kind(h14_keys[3], "fallback-from-missing")
         h14_missing_cached = h14_keys[3] in app_module._COMPILER_KIND_CACHE
+
+        h14_fail_proc = _FakeProbeProc(stdout="", stderr="error: broken wrapper", returncode=1)
+        with patch.object(
+            app_module.subprocess, "Popen", _h14_popen(lambda _kw: h14_fail_proc)
+        ), patch.object(app_module, "_kill_process_tree") as h14_kill_fail:
+            h14_fail = app_module._probe_compiler_kind(h14_keys[4], "fallback-from-fail")
+            h14_fail_kills = h14_kill_fail.call_count
+        h14_fail_cached = h14_keys[4] in app_module._COMPILER_KIND_CACHE
     finally:
         for _k in h14_keys:
             app_module._COMPILER_KIND_CACHE.pop(_k, None)
-    h14_gcc_call_kwargs = h14_calls[0] if h14_calls else {}
-    h14_text_ok = _h14_text_mode_ok(h14_gcc_call_kwargs)
+    h14_text_ok = bool(h14_calls) and all(_h14_text_mode_ok(c) for c in h14_calls)
     if os.name == "nt":
-        h14_isolation_ok = bool(h14_calls) and all("creationflags" in c for c in h14_calls)
+        h14_cnw = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        h14_isolation_ok = (
+            bool(h14_calls)
+            and bool(h14_cnw)
+            and all(
+                c.get("creationflags", 0) != 0 and (c.get("creationflags", 0) & h14_cnw) == h14_cnw
+                for c in h14_calls
+            )
+        )
     else:
         h14_isolation_ok = bool(h14_calls) and all(c.get("start_new_session") is True for c in h14_calls)
+    h14_streams_closed = bool(h14_procs) and all(p.stdout.closed and p.stderr.closed for p in h14_procs)
     h14_timeout_ok = isinstance(h14_hang_timeout, (int, float)) and 0 < h14_hang_timeout <= 5
     h14_ok = (
         h14_gcc == "gcc"
@@ -1808,22 +1850,180 @@ def run_suite_h(runner: SuiteRunner) -> None:
         and h14_cached_read_ok is True
         and h14_hang == "fallback-from-hang"
         and h14_missing == "fallback-from-missing"
+        and h14_fail == "fallback-from-fail"
         and h14_kill_calls == 1
+        and h14_hang_kill_exact is True
         and h14_gcc_kills == 0
         and h14_clang_kills == 0
+        and h14_fail_kills == 0
         and h14_hang_proc.waited is True
         and h14_hang_cached is False
         and h14_missing_cached is False
+        and h14_fail_cached is False
         and h14_isolation_ok
         and h14_text_ok
+        and h14_streams_closed
         and h14_timeout_ok
     )
     runner.check(
         "H",
         "H14",
-        "编译器探测行为：banner 识别+缓存命中、text 模式+进程组隔离、成功不清理、有限 timeout 超时清理并回退、启动异常与超时均不写缓存",
+        "编译器探测行为：banner 识别+缓存命中、全调用 text+进程组隔离、流关闭、超时精准清理并回退、非零退出/启动异常/超时均不写缓存",
         h14_ok,
-        f"gcc={h14_gcc}/{h14_gcc_cached}/{h14_gcc_cached_read}, clang={h14_clang}/{h14_clang_cached}, hang={h14_hang!r}, missing={h14_missing!r}, kill={h14_kill_calls}, ok_kills={h14_gcc_kills}/{h14_clang_kills}, waited={h14_hang_proc.waited}, timeout={h14_hang_timeout!r}<=5, cached={h14_hang_cached}/{h14_missing_cached}, isolation={h14_isolation_ok}, text={h14_text_ok}",
+        f"gcc={h14_gcc}/{h14_gcc_cached}/{h14_gcc_cached_read}, clang={h14_clang}/{h14_clang_cached}, "
+        f"hang={h14_hang!r}, missing={h14_missing!r}, fail={h14_fail!r}, "
+        f"kill={h14_kill_calls}/exact={h14_hang_kill_exact}, ok_kills={h14_gcc_kills}/{h14_clang_kills}/{h14_fail_kills}, "
+        f"waited={h14_hang_proc.waited}, timeout={h14_hang_timeout!r}<=5, "
+        f"cached={h14_hang_cached}/{h14_missing_cached}/{h14_fail_cached}, "
+        f"isolation={h14_isolation_ok}, text={h14_text_ok}, streams_closed={h14_streams_closed}",
+    )
+
+    # H15: 红队修复回归防线（SSRF 多播/嵌入、条件编译/括号调用、Mermaid 注释/style URL、
+    #      代码泄密混淆与中文防误杀、科学计数法与八进制除法、typedef/逗号指针声明、前端 CSS/Markdown 转义）
+    h15_blocked_addrs = ("224.0.0.1", "ff02::1", "::ffff:0:127.0.0.1", "::ffff:0:169.254.169.254")
+    h15_unblocked = [a for a in h15_blocked_addrs if not app_module._is_blocked_ip(ipaddress.ip_address(a))]
+
+    h15_cpp_ifndef = app_module._find_forbidden_cpp_or_unsafe("#ifndef NEVER_DEF\n#include <iostream>\n#endif")
+    h15_cpp_paren_sys = app_module._find_forbidden_cpp_or_unsafe('(system)("echo hi")')
+
+    def _h15_mermaid_blocked(src: str) -> bool:
+        try:
+            app_module._validate_mermaid_safe(src)
+            return False
+        except app_module.ScaffoldQualityError:
+            return True
+
+    h15_mm_click = _h15_mermaid_blocked('flowchart TD\nA["a"]\nB[x] %% "\nclick B "javascript:alert(1)"\n%% "')
+    h15_mm_style_url = _h15_mermaid_blocked('flowchart TD\nA["a"]\nstyle A fill:url(https://evil.example/x)')
+
+    h15_leak_caught = app_module._contains_code_leak("Don't #/*x*/include <stdio.h>") is True
+    h15_leak_utf8_ok = app_module._contains_code_leak("请把文件编码改为 UTF-8") is False
+    h15_leak_range_ok = app_module._contains_code_leak("请把结果范围写成 1-100") is False
+
+    h15_div_sci_ok = app_module._has_truncating_int_division("1e-3 * 1 / 2") is None
+    h15_div_oct_caught = app_module._has_truncating_int_division("010 / 5") is not None
+
+    h15_ptr_td = app_module._collect_pointer_info("typedef int* IntPtr;\nint main(void) { IntPtr p; return 0; }")
+    h15_ptr_comma = app_module._collect_pointer_info(
+        "int main(void) { int x = 0, a = foo(1, 2), *p = &x; return 0; }"
+    )
+    h15_ptr_ok = (
+        "p" in h15_ptr_td.pointer_ids
+        and "p" in h15_ptr_td.non_char_pointer_ids
+        and "p" in h15_ptr_comma.pointer_ids
+        and "p" in h15_ptr_comma.non_char_pointer_ids
+        and "a" not in h15_ptr_comma.pointer_ids
+    )
+
+    h15_fe_ok = False
+    h15_fe_detail = ""
+    node_bin = shutil.which("node")
+    css_start = idx_src.find("const SAFE_CSS_PROPERTIES =")
+    css_end = idx_src.find("\n    function sanitizeSvgMarkup(", css_start) if css_start != -1 else -1
+    md_start = idx_src.find("function stripControlChars(")
+    md_end = idx_src.find("\n    function makeMdCodeFence(", md_start) if md_start != -1 else -1
+    if node_bin and css_start != -1 and css_end != -1 and md_start != -1 and md_end != -1:
+        js_harness = (
+            idx_src[css_start:css_end]
+            + "\n"
+            + idx_src[md_start:md_end]
+            + "\n"
+            + """
+const rBraceSel = sanitizeStyleBlock("a}body{color:red", "scope");
+const rBraceBreak = sanitizeStyleBlock("#scope { color: red } } body { color: blue }", "scope");
+const rPlus = sanitizeStyleBlock("#scope + .evil { color: red }", "scope");
+const rTilde = sanitizeStyleBlock("#scope ~ .evil { color: red }", "scope");
+const rGood = sanitizeStyleBlock("#scope .ok { color: red }", "scope");
+const pipeEscOk = (s) => {
+  if (typeof s !== "string" || !s.startsWith("`") || !s.endsWith("`")) return false;
+  let bs = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === "\\\\") bs += 1;
+    else {
+      if (s[i] === "|" && bs % 2 === 0) return false;
+      bs = 0;
+    }
+  }
+  return true;
+};
+const m1 = formatMdInlineCodeCell("a\\\\|b");
+const m2 = formatMdInlineCodeCell("a\\\\\\\\|b");
+const m3 = formatMdInlineCodeCell("a|b");
+const out = {
+  brace_sel_empty: rBraceSel === "",
+  brace_break_no_body: !/\\bbody\\b/i.test(rBraceBreak),
+  plus_empty: rPlus === "",
+  tilde_empty: rTilde === "",
+  good_kept: rGood.includes("#scope .ok"),
+  md_1bs_ok: pipeEscOk(m1),
+  md_2bs_ok: pipeEscOk(m2),
+  md_0bs_ok: pipeEscOk(m3),
+  samples: { rBraceSel, rBraceBreak, rPlus, rTilde, m1, m2, m3 },
+};
+console.log(JSON.stringify(out));
+"""
+        )
+        try:
+            node_proc = subprocess.run(
+                [node_bin, "-e", js_harness],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+            )
+            if node_proc.returncode == 0 and node_proc.stdout.strip():
+                fe_res = json.loads(node_proc.stdout.strip().splitlines()[-1])
+                h15_fe_ok = all(
+                    bool(fe_res.get(k))
+                    for k in (
+                        "brace_sel_empty",
+                        "brace_break_no_body",
+                        "plus_empty",
+                        "tilde_empty",
+                        "good_kept",
+                        "md_1bs_ok",
+                        "md_2bs_ok",
+                        "md_0bs_ok",
+                    )
+                )
+                h15_fe_detail = f"node:{fe_res}"
+            else:
+                h15_fe_detail = f"node_rc={node_proc.returncode}:{(node_proc.stderr or '')[:120]}"
+        except Exception as exc:  # noqa: BLE001
+            h15_fe_detail = f"node_err={type(exc).__name__}:{exc}"
+    else:
+        ssb_brace_ok = bool(ssb_body) and "}" in ssb_body
+        ssb_comb_ok = bool(ssb_body) and "+" in ssb_body and "~" in ssb_body
+        fmc_start = idx_src.find("function formatMdInlineCodeCell(")
+        fmc_end = idx_src.find("\n    function makeMdCodeFence(", fmc_start) if fmc_start != -1 else -1
+        fmc_body = idx_src[fmc_start:fmc_end] if fmc_start != -1 and fmc_end != -1 else ""
+        fmc_ok = bool(fmc_body) and ("\\\\" in fmc_body or "bs" in fmc_body or "length % 2" in fmc_body)
+        h15_fe_ok = ssb_brace_ok and ssb_comb_ok and fmc_ok
+        h15_fe_detail = f"static:brace={ssb_brace_ok},comb={ssb_comb_ok},fmc={fmc_ok}"
+
+    h15_ok = (
+        not h15_unblocked
+        and h15_cpp_ifndef is not None
+        and h15_cpp_paren_sys is not None
+        and h15_mm_click
+        and h15_mm_style_url
+        and h15_leak_caught
+        and h15_leak_utf8_ok
+        and h15_leak_range_ok
+        and h15_div_sci_ok
+        and h15_div_oct_caught
+        and h15_ptr_ok
+        and h15_fe_ok
+    )
+    runner.check(
+        "H",
+        "H15",
+        "红队修复回归：SSRF 多播/嵌入、#ifndef/括号 system、Mermaid 注释/style url、混淆泄密与中文防误杀、科学/八进制除法、typedef/逗号指针、前端 CSS/MD 转义",
+        h15_ok,
+        f"unblocked={h15_unblocked}, cpp={bool(h15_cpp_ifndef)}/{bool(h15_cpp_paren_sys)}, "
+        f"mm={h15_mm_click}/{h15_mm_style_url}, leak={h15_leak_caught}/{h15_leak_utf8_ok}/{h15_leak_range_ok}, "
+        f"div={h15_div_sci_ok}/{h15_div_oct_caught}, ptr={h15_ptr_ok}, fe={h15_fe_ok} ({h15_fe_detail[:120]})",
     )
 
 

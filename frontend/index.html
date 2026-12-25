@@ -578,8 +578,7 @@
     #state-result.transfer-only-mode #skeleton-code-card,
     #state-result.transfer-only-mode #hints-card,
     #state-result.transfer-only-mode #check-feedback-panel,
-    #state-result.transfer-only-mode #blank-link-status-row,
-    #state-result.transfer-only-mode #header-result-meta {
+    #state-result.transfer-only-mode #blank-link-status-row {
       display: none !important;
     }
     #state-result.transfer-only-mode #transfer-only-banner {
@@ -2345,8 +2344,10 @@
     let apiLoadSeq = 0;
     let apiActionSeq = 0;
     let apiModalEpoch = 0;
+    let apiLoadInFlight = false;
     let apiActionInFlight = false;
     let apiSaveResetInFlight = false;
+    let apiConfigStale = false;
     let svgScopeSeq = 0;
     let toastTimer = null;
     let loadingTimer = null;
@@ -2671,7 +2672,7 @@
         const protocol = parsed.protocol.toLowerCase();
         const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, "");
         const port = parsed.port || (protocol === "https:" ? "443" : protocol === "http:" ? "80" : "");
-        const pathname = (parsed.pathname || "/").replace(/\/+$/, "") || "/";
+        const pathname = (parsed.pathname || "/").replace(/\/+/g, "/").replace(/\/+$/, "") || "/";
         return `${protocol}//${hostname}:${port}${pathname}`;
       } catch {
         return "";
@@ -3281,6 +3282,7 @@
     }
 
     function hasSafeCssUrlsOnly(val) {
+      if (/(?<![A-Za-z0-9_-])(?:image|paint)\s*\(/i.test(val)) return false;
       if (!/url\s*\(/i.test(val)) return true;
       const allOpenings = val.match(/url\s*\(/gi) || [];
       const strictClosed = val.match(/url\(\s*(["']?)#[\w.-]+\1\s*\)/gi) || [];
@@ -3351,7 +3353,7 @@
         if (/(?:javascript:|vbscript:|data:|expression\s*\(|@import|behavior\s*:|-moz-binding|image-set\s*\(|-webkit-image-set\s*\(|cross-fade\s*\(|element\s*\()/i.test(val)) {
           continue;
         }
-        if (/url\s*\(/i.test(val) && !hasSafeCssUrlsOnly(val)) continue;
+        if (!hasSafeCssUrlsOnly(val)) continue;
         safeParts.push(`${prop}: ${val}`);
       }
       return safeParts.join("; ");
@@ -3366,8 +3368,15 @@
 
       const skipQuoted = (pos, quote) => {
         let p = pos + 1;
-        while (p < n && src[p] !== quote) p += 1;
-        return p < n ? p + 1 : n;
+        while (p < n) {
+          if (src[p] === "\\") {
+            p += 2;
+            continue;
+          }
+          if (src[p] === quote) return p + 1;
+          p += 1;
+        }
+        return n;
       };
 
       while (i < n) {
@@ -3440,6 +3449,10 @@
         while (i < n && depth > 0) {
           const ch = src[i];
           if (inQuote) {
+            if (ch === "\\") {
+              i += 2;
+              continue;
+            }
             if (ch === inQuote) inQuote = "";
             i += 1;
             continue;
@@ -3461,7 +3474,7 @@
         const rawBody = src.slice(bodyStart, i);
         if (i < n && src[i] === "}") i += 1;
         if (depth !== 0 || hasNestedBlock || !rawSelector) continue;
-        if (/[\\<@]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(rawSelector)) continue;
+        if (/[\\<@}]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(rawSelector)) continue;
         if (!hasBalancedQuotesAndParens(rawSelector)) continue;
 
         const safeDecls = sanitizeCssDeclarations(rawBody);
@@ -3469,7 +3482,7 @@
 
         const hasGlobalPseudoTarget = (selText, depth = 0) => {
           if (depth > 8) return true;
-          const re = /:(?:is|where|has)\s*\(/gi;
+          const re = /:(?:is|where|has|not|-webkit-any|-moz-any)\s*\(/gi;
           let m;
           while ((m = re.exec(selText)) !== null) {
             let p = re.lastIndex;
@@ -3491,9 +3504,61 @@
             }
             if (pDepth !== 0) return true;
             const inner = selText.slice(re.lastIndex, p);
-            if (/(?:^|[\s,>+~(])(?:html|body|:root)(?:$|[\s,.:#\[>+~)])/i.test(inner)) return true;
+            if (/(?:^|[\s,>+~(])(?:html|body|:root|\*)(?:$|[\s,.:#\[>+~)])/i.test(inner)) return true;
             if (hasGlobalPseudoTarget(inner, depth + 1)) return true;
             re.lastIndex = p + 1;
+          }
+          return false;
+        };
+
+        const hasTopLevelEscapingCombinator = (selText) => {
+          let p = 0;
+          let parenDepth = 0;
+          let bracketDepth = 0;
+          let q = "";
+          while (p < selText.length) {
+            const ch = selText[p];
+            if (q) {
+              if (ch === q) q = "";
+              p += 1;
+              continue;
+            }
+            if (ch === '"' || ch === "'") {
+              q = ch;
+              p += 1;
+              continue;
+            }
+            if (ch === "(") {
+              parenDepth += 1;
+              p += 1;
+              continue;
+            }
+            if (ch === ")") {
+              parenDepth = Math.max(0, parenDepth - 1);
+              p += 1;
+              continue;
+            }
+            if (ch === "[") {
+              bracketDepth += 1;
+              p += 1;
+              continue;
+            }
+            if (ch === "]") {
+              bracketDepth = Math.max(0, bracketDepth - 1);
+              p += 1;
+              continue;
+            }
+            if (parenDepth === 0 && bracketDepth === 0) {
+              if (ch === "+" || ch === "~") return true;
+              if (ch === ">" || /\s/.test(ch)) {
+                let j = p;
+                while (j < selText.length && (/\s/.test(selText[j]) || selText[j] === ">")) j += 1;
+                if (j >= selText.length) return false;
+                if (selText[j] === "+" || selText[j] === "~") return true;
+                return false;
+              }
+            }
+            p += 1;
           }
           return false;
         };
@@ -3507,7 +3572,9 @@
           if (!safeScope && hasGlobalPseudoTarget(sel)) continue;
           if (sel === "*") continue;
           if (safeScope) {
+            if (/^[+~]/.test(sel)) continue;
             if (sel === `#${safeScope}` || new RegExp(`^#${safeScope}(?=[\\s.:#\\[>+~])`).test(sel)) {
+              if (hasTopLevelEscapingCombinator(sel)) continue;
               safeSelectors.push(sel);
             } else {
               safeSelectors.push(`#${safeScope} ${sel}`);
@@ -3576,7 +3643,8 @@
       if (svgEl.namespaceURI && svgEl.namespaceURI !== "http://www.w3.org/2000/svg") return "";
 
       let svgScopeId = (svgEl.getAttribute("id") || "").trim();
-      if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(svgScopeId)) {
+      const isReusableSvgScopeId = /^(?:c-scaffold-flow-|mermaid-)[A-Za-z0-9_-]+$/.test(svgScopeId);
+      if (!isReusableSvgScopeId) {
         if (svgEl.querySelector("style")) {
           svgScopeId = `c-svg-scope-${++svgScopeSeq}`;
           svgEl.setAttribute("id", svgScopeId);
@@ -3627,7 +3695,7 @@
             targetEl.removeAttribute(attr.name);
             continue;
           }
-          if (/url\s*\(/i.test(val) && !hasSafeCssUrlsOnly(val)) {
+          if (!hasSafeCssUrlsOnly(val)) {
             targetEl.removeAttribute(attr.name);
             continue;
           }
@@ -3849,7 +3917,7 @@
       let inQuote = false;
       const flushSegment = (endIdx, delim) => {
         const seg = src.slice(segStart, endIdx);
-        if (/^[ \t]*(?:click|href)\b/i.test(seg)) {
+        if (/^[ \t\v\f\u00a0]*(?:click|href)\b/i.test(seg)) {
           if (delim === "\n" || delim === "\r") out.push(delim);
         } else {
           out.push(seg, delim);
@@ -3866,7 +3934,7 @@
       }
       if (segStart < src.length) {
         const tail = src.slice(segStart);
-        if (!/^[ \t]*(?:click|href)\b/i.test(tail)) out.push(tail);
+        if (!/^[ \t\v\f\u00a0]*(?:click|href)\b/i.test(tail)) out.push(tail);
       }
       return out.join("");
     }
@@ -3878,7 +3946,7 @@
 
       const formatLabel = (rawText, isDecision) => {
         const clean = rawText.trim();
-        const blankMatch = clean.match(/^\[?(思考空\s*\d+|空\s*\d+)\]?[:：]?\s*(.*)$/);
+        const blankMatch = clean.match(/^\[?(思考空\s*\d+|空\s*\d+)\]?[:：]?\s*([\s\S]*)$/);
         if (blankMatch) {
           const badgeText = blankMatch[1].replace(/\s+/g, " ");
           const bodyText = (blankMatch[2] || clean).trim();
@@ -4376,6 +4444,22 @@
           if (ch === "\n") {
             inLine = false;
             out.push("\n");
+          } else if (ch === "\\" && src.slice(i, i + 3) === "\\\r\n") {
+            out.push(" \r\n");
+            i += 3;
+            continue;
+          } else if (ch === "\\" && nxt === "\n") {
+            out.push(" \n");
+            i += 2;
+            continue;
+          } else if (src.slice(i, i + 5) === "??/\r\n") {
+            out.push("   \r\n");
+            i += 5;
+            continue;
+          } else if (src.slice(i, i + 4) === "??/\n") {
+            out.push("   \n");
+            i += 4;
+            continue;
           } else {
             out.push(" ");
           }
@@ -5502,6 +5586,7 @@
 
     function showApiFeedback(type, message) {
       if (!message) {
+        el.apiFeedback.textContent = "";
         el.apiFeedback.classList.add("hidden");
         return;
       }
@@ -5605,28 +5690,10 @@
       syncApiKeyHint();
     }
 
-    async function openApiModal() {
-      const explicitOpener = !el.settingsPopover.classList.contains("hidden")
-        ? el.settingsBtn
-        : (document.activeElement instanceof HTMLElement ? document.activeElement : el.apiConfigBtn);
-      toggleSettingsPopover(false);
-      showApiFeedback("", "");
-      apiKeyClearedFlag = false;
-      el.apiKey.value = "";
-      el.apiKey.type = "password";
-      apiModalEpoch += 1;
-      pushModal(el.apiModal, () => closeApiModal(), el.apiModalCloseBtn, explicitOpener);
-
-      if (apiSaveResetInFlight) {
-        setApiModalBusy(true);
-        showApiFeedback("warn", "上一项配置保存/重置仍在进行中，请稍候完成。");
-        return;
-      }
-      if (apiActionInFlight) {
-        showApiFeedback("warn", "连接测试仍在进行中...");
-      }
-
+    async function loadApiConfigIntoModal() {
       const mySeq = ++apiLoadSeq;
+      apiLoadInFlight = true;
+      apiConfigStale = false;
       setApiModalBusy(true);
       try {
         const resp = await fetch("/api/config");
@@ -5642,18 +5709,50 @@
           : (apiConfigState.provider_label || "");
         applyApiMockSwitch(Boolean(apiConfigState.mock_mode));
         renderApiPresets();
+        if (el.apiFeedback.textContent.includes("上一项配置保存/重置仍在进行中")) {
+          showApiFeedback("", "");
+        }
       } catch {
         if (mySeq !== apiLoadSeq || apiSaveResetInFlight || el.apiModal.classList.contains("hidden")) return;
         showApiFeedback("error", "无法读取本地服务配置，请确认「C语起手式」后端正在运行。");
       } finally {
-        if (mySeq === apiLoadSeq && !apiActionInFlight) {
-          setApiModalBusy(false);
+        if (mySeq === apiLoadSeq) {
+          apiLoadInFlight = false;
+          if (!apiActionInFlight && !apiSaveResetInFlight && !el.apiModal.classList.contains("hidden")) {
+            setApiModalBusy(false);
+          }
         }
       }
     }
 
+    async function openApiModal() {
+      const explicitOpener = !el.settingsPopover.classList.contains("hidden")
+        ? el.settingsBtn
+        : (document.activeElement instanceof HTMLElement ? document.activeElement : el.apiConfigBtn);
+      toggleSettingsPopover(false);
+      showApiFeedback("", "");
+      apiKeyClearedFlag = false;
+      el.apiKey.value = "";
+      el.apiKey.type = "password";
+      apiModalEpoch += 1;
+      pushModal(el.apiModal, () => closeApiModal(), el.apiModalCloseBtn, explicitOpener);
+
+      if (apiSaveResetInFlight) {
+        apiConfigStale = true;
+        setApiModalBusy(true);
+        showApiFeedback("warn", "上一项配置保存/重置仍在进行中，请稍候完成。");
+        return;
+      }
+      if (apiActionInFlight) {
+        showApiFeedback("warn", "连接测试仍在进行中...");
+      }
+
+      await loadApiConfigIntoModal();
+    }
+
     function closeApiModal() {
       apiLoadSeq += 1;
+      apiLoadInFlight = false;
       apiModalEpoch += 1;
       popModal(el.apiModal, true);
     }
@@ -5703,7 +5802,9 @@
           apiActionInFlight = false;
           el.apiTestBtn.textContent = "测试连接";
           if (!el.apiModal.classList.contains("hidden")) {
-            setApiModalBusy(false);
+            if (!apiLoadInFlight && !apiSaveResetInFlight) {
+              setApiModalBusy(false);
+            }
             if (myModalEpoch !== apiModalEpoch && el.apiFeedback.textContent.includes("连接测试仍在进行中")) {
               showApiFeedback("", "");
             }
@@ -5736,14 +5837,14 @@
         const data = await resp.json().catch(() => null);
         if (myActionSeq !== apiActionSeq) return;
         if (!resp.ok || !data || !data.config) {
-          if (!el.apiModal.classList.contains("hidden")) {
+          if (myModalEpoch === apiModalEpoch && !el.apiModal.classList.contains("hidden")) {
             showApiFeedback("error", (data && data.message) || "保存失败，请检查配置项。");
           }
           return;
         }
         apiConfigState = data.config;
         userPickedTransferMode = false;
-        if (!el.apiModal.classList.contains("hidden")) {
+        if (myModalEpoch === apiModalEpoch && !el.apiModal.classList.contains("hidden")) {
           selectedApiPresetId = apiConfigState.preset || selectedApiPresetId;
           apiKeyClearedFlag = false;
           el.apiKey.value = "";
@@ -5756,13 +5857,13 @@
           renderApiPresets();
         }
         await checkHealth();
-        if (myActionSeq === apiActionSeq && !el.apiModal.classList.contains("hidden")) {
+        if (myActionSeq === apiActionSeq && myModalEpoch === apiModalEpoch && !el.apiModal.classList.contains("hidden")) {
           showApiFeedback("ok", apiConfigState.mock_mode
             ? "已切换为离线演示模式并保存，立即生效。"
             : `已保存并切换至「${apiConfigState.provider_label}」，下一次生成立即生效。`);
         }
       } catch {
-        if (myActionSeq === apiActionSeq && !el.apiModal.classList.contains("hidden")) {
+        if (myActionSeq === apiActionSeq && myModalEpoch === apiModalEpoch && !el.apiModal.classList.contains("hidden")) {
           showApiFeedback("error", "保存请求失败，请检查本地服务是否运行。");
         }
       } finally {
@@ -5771,7 +5872,11 @@
           apiSaveResetInFlight = false;
           el.apiSaveBtn.textContent = "保存并生效";
           if (!el.apiModal.classList.contains("hidden")) {
-            setApiModalBusy(false);
+            if (myModalEpoch === apiModalEpoch && !apiLoadInFlight) {
+              setApiModalBusy(false);
+            } else if (apiConfigStale) {
+              loadApiConfigIntoModal();
+            }
           }
         }
       }
@@ -5795,7 +5900,7 @@
         if (resp.ok && data && data.config) {
           apiConfigState = data.config;
           userPickedTransferMode = false;
-          if (!el.apiModal.classList.contains("hidden")) {
+          if (myModalEpoch === apiModalEpoch && !el.apiModal.classList.contains("hidden")) {
             selectedApiPresetId = apiConfigState.preset || "pollinations";
             apiKeyClearedFlag = false;
             el.apiKey.value = "";
@@ -5806,14 +5911,14 @@
             renderApiPresets();
           }
           await checkHealth();
-          if (myActionSeq === apiActionSeq && !el.apiModal.classList.contains("hidden")) {
+          if (myActionSeq === apiActionSeq && myModalEpoch === apiModalEpoch && !el.apiModal.classList.contains("hidden")) {
             showApiFeedback("ok", "已恢复默认 Pollinations 免 Key 免费通道（openai-fast）。");
           }
-        } else if (!el.apiModal.classList.contains("hidden")) {
+        } else if (myModalEpoch === apiModalEpoch && !el.apiModal.classList.contains("hidden")) {
           showApiFeedback("error", (data && data.message) || `恢复默认失败（状态码 ${resp.status}），请稍后重试。`);
         }
       } catch {
-        if (myActionSeq === apiActionSeq && !el.apiModal.classList.contains("hidden")) {
+        if (myActionSeq === apiActionSeq && myModalEpoch === apiModalEpoch && !el.apiModal.classList.contains("hidden")) {
           showApiFeedback("error", "恢复默认失败，请检查本地服务状态。");
         }
       } finally {
@@ -5821,7 +5926,11 @@
           apiActionInFlight = false;
           apiSaveResetInFlight = false;
           if (!el.apiModal.classList.contains("hidden")) {
-            setApiModalBusy(false);
+            if (myModalEpoch === apiModalEpoch && !apiLoadInFlight) {
+              setApiModalBusy(false);
+            } else if (apiConfigStale) {
+              loadApiConfigIntoModal();
+            }
           }
         }
       }
@@ -6306,11 +6415,15 @@
         el.mistakeStatsSummary.textContent = `共 ${entries.length} 题 · 待攻克 ${pending.length} 题 · 已掌握 ${mastered.length} 题`;
         const chapterMap = new Map();
         pending.forEach((item) => {
-          chapterMap.set(item.chapter, (chapterMap.get(item.chapter) || 0) + 1);
+          const chapName = String(item.chapter || "").trim();
+          if (!chapName) return;
+          chapterMap.set(chapName, (chapterMap.get(chapName) || 0) + 1);
         });
         el.mistakeChapterStats.innerHTML = "";
         if (chapterMap.size === 0) {
-          el.mistakeChapterStats.innerHTML = '<span class="text-xs text-ok">当前所有记录的卡点题均已攻克！</span>';
+          el.mistakeChapterStats.innerHTML = pending.length === 0
+            ? '<span class="text-xs text-ok">当前所有记录的卡点题均已攻克！</span>'
+            : '<span class="text-xs text-fg3">待攻克记录暂无章节标签。</span>';
         } else {
           Array.from(chapterMap.entries())
             .sort((a, b) => b[1] - a[1])
@@ -6388,6 +6501,13 @@
           handleSubmit({ chapter: selectedChapter, problem: item.problem });
         });
         card.querySelector(".mistake-transfer-btn").addEventListener("click", () => {
+          const problemRaw = String(item.problem || "");
+          if (problemRaw.length > MAX_LENGTH) {
+            showInputAlert(`题干长度超出 ${MAX_LENGTH} 字上限（当前 ${problemRaw.length} 字），请精简后再进行同构迁移。`, "error");
+            showToast(`题干超出 ${MAX_LENGTH} 字上限（当前 ${problemRaw.length} 字），未发起同构迁移。`, "warn");
+            closeMistakeModal(false);
+            return;
+          }
           const isSameScaffold = Boolean(
             rawSkeletonCode &&
             currentScaffoldProblem === item.problem &&
@@ -6463,8 +6583,15 @@
       return normalized.replace(pattern, "");
     }
 
+    const MD_DANGEROUS_SCHEME_BODY = "(?:j[\\t\\r\\n]*a[\\t\\r\\n]*v[\\t\\r\\n]*a[\\t\\r\\n]*s[\\t\\r\\n]*c[\\t\\r\\n]*r[\\t\\r\\n]*i[\\t\\r\\n]*p[\\t\\r\\n]*t|d[\\t\\r\\n]*a[\\t\\r\\n]*t[\\t\\r\\n]*a|v[\\t\\r\\n]*b[\\t\\r\\n]*s[\\t\\r\\n]*c[\\t\\r\\n]*r[\\t\\r\\n]*i[\\t\\r\\n]*p[\\t\\r\\n]*t)";
+    const MD_DANGEROUS_COLON = "(?::|&#0*58;|&#[xX]0*3[aA];)";
+    const MD_DANGEROUS_LINK_RE = new RegExp(`\\]\\((?=[\\s]*(?:<|&lt;)?${MD_DANGEROUS_SCHEME_BODY}\\s*${MD_DANGEROUS_COLON})`, "gi");
+    const MD_DANGEROUS_SCHEME_RE = new RegExp(`(?<![A-Za-z0-9_+.-])(${MD_DANGEROUS_SCHEME_BODY})\\s*${MD_DANGEROUS_COLON}`, "gi");
+
     function neutralizeMdDangerousSchemes(text) {
-      return text.replace(/(?<![A-Za-z0-9_+.-])(javascript|data|vbscript)\s*:/gi, "$1&#58;");
+      return text
+        .replace(MD_DANGEROUS_LINK_RE, "\\]\\(")
+        .replace(MD_DANGEROUS_SCHEME_RE, (_m, scheme) => `${scheme.replace(/[\t\r\n]+/g, "")} (已禁用):`);
     }
 
     function sanitizeMdProse(str) {
@@ -6493,7 +6620,8 @@
     function formatMdInlineCodeCell(str) {
       const cleaned = stripControlChars(str, true)
         .replace(/\n/g, " ")
-        .replace(/\|/g, "\\|");
+        .replace(/(\\*)\|/g, "$1$1\\|");
+      if (!cleaned.trim()) return "—";
       const runs = cleaned.match(/`+/g);
       let maxRun = 0;
       if (runs) {

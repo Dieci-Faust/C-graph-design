@@ -17,6 +17,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import weakref
@@ -96,6 +97,9 @@ _LOOPBACK_HOST_RE = re.compile(r"^(127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))
 _LOOPBACK_ORIGIN_RE = re.compile(r"^http://(127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$", re.IGNORECASE)
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200d\ufeff]")
 _COMPILER_KIND_CACHE: dict[str, str] = {}
+_COMPILER_KIND_META: dict[str, tuple[int | None, int | None]] = {}
+_COMPILER_KIND_LOCK = threading.Lock()
+_REAL_SUBPROCESS_POPEN = subprocess.Popen
 _ALLOWED_C99_HEADERS = frozenset(
     {
         "stdio.h",
@@ -272,6 +276,7 @@ def _is_numeric_or_obfuscated_ip(host: str) -> bool:
 
 _NAT64_WELL_KNOWN_NET = ipaddress.IPv6Network("64:ff9b::/96")
 _IPV4_COMPAT_NET = ipaddress.IPv6Network("::/96")
+_IPV4_TRANSLATED_NET = ipaddress.IPv6Network("::ffff:0:0:0/96")
 _FAKE_IP_BENCHMARK_NET = ipaddress.IPv4Network("198.18.0.0/15")
 
 
@@ -285,7 +290,11 @@ def _extract_embedded_ipv4(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address
         embedded.append(ip_obj.sixtofour)
     if ip_obj.teredo is not None:
         embedded.extend([ip_obj.teredo[0], ip_obj.teredo[1]])
-    if ip_obj in _NAT64_WELL_KNOWN_NET or ip_obj in _IPV4_COMPAT_NET:
+    if (
+        ip_obj in _NAT64_WELL_KNOWN_NET
+        or ip_obj in _IPV4_COMPAT_NET
+        or ip_obj in _IPV4_TRANSLATED_NET
+    ):
         embedded.append(ipaddress.IPv4Address(int(ip_obj) & 0xFFFFFFFF))
     return embedded
 
@@ -295,7 +304,15 @@ def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> boo
         for emb in _extract_embedded_ipv4(ip_obj):
             if _is_blocked_ip(emb):
                 return True
-    return not ip_obj.is_global
+    return bool(
+        ip_obj.is_multicast
+        or ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+        or not ip_obj.is_global
+    )
 
 
 def _has_dot_dot_path_segment(raw_path: str) -> bool:
@@ -1805,6 +1822,7 @@ def _scan_active_blanks_and_strays(
     i = 0
     n = len(src)
     at_line_start = True
+    only_ws_or_comments_on_line = True
     in_block_comment = False
     block_comment_at_line_start = False
     # (parent_active, branch_taken: bool|None(unknown), cur_active, seen_else)
@@ -1831,6 +1849,7 @@ def _scan_active_blanks_and_strays(
             i = close_cm + 2
             in_block_comment = False
             at_line_start = block_comment_at_line_start
+            only_ws_or_comments_on_line = block_comment_at_line_start
             block_comment_at_line_start = False
             continue
 
@@ -1903,9 +1922,11 @@ def _scan_active_blanks_and_strays(
                 if pp_has_blank:
                     stray_hits.append("预处理指令中出现 [空 标记")
                 in_block_comment = opens_cm
-                block_comment_at_line_start = opens_cm
+                # C99 Phase 3：预处理行开启的跨行块注释闭合后属于原指令行延续，不再位于行首
+                block_comment_at_line_start = False
                 i = line_end + 1 if line_end < n else n
                 at_line_start = True
+                only_ws_or_comments_on_line = not opens_cm
                 continue
 
         if in_str:
@@ -1919,6 +1940,7 @@ def _scan_active_blanks_and_strays(
                 stray_hits.append("字符串字面量中出现 [空 标记")
             i += 1
             at_line_start = ch == "\n"
+            only_ws_or_comments_on_line = ch == "\n"
             continue
 
         if in_char:
@@ -1930,6 +1952,7 @@ def _scan_active_blanks_and_strays(
                 in_char = False
             i += 1
             at_line_start = ch == "\n"
+            only_ws_or_comments_on_line = ch == "\n"
             continue
 
         if ch == "/" and nxt == "/":
@@ -1940,6 +1963,7 @@ def _scan_active_blanks_and_strays(
                 stray_hits.append("单行注释 // 中出现 [空 标记")
             i = line_end + 1 if line_end < n else n
             at_line_start = True
+            only_ws_or_comments_on_line = True
             continue
 
         if ch == "/" and nxt == "*":
@@ -1957,29 +1981,43 @@ def _scan_active_blanks_and_strays(
                     blanks.append((bid, desc, m_blank.start(), m_blank.end()))
                     i = m_blank.end()
                     at_line_start = False
+                    only_ws_or_comments_on_line = False
                     continue
             if "[空" in comment_text:
                 stray_hits.append("发现未配备 ______ 占位符或处于无效区域的 [空 标记")
             i = end_comment + 2
+            # C99 Phase 3：跨行块注释折叠为空格，若此前本行仅含空白与块注释，闭合后仍视作行首以识别 #if 0
+            if "\n" in comment_text:
+                at_line_start = only_ws_or_comments_on_line
             continue
 
         if ch == '"':
             in_str = True
             at_line_start = False
+            only_ws_or_comments_on_line = False
             i += 1
             continue
         if ch == "'":
             in_char = True
             at_line_start = False
+            only_ws_or_comments_on_line = False
             i += 1
             continue
         if ch == "[" and src[i : i + 2] == "[空":
             stray_hits.append("注释外裸代码中出现 [空 标记")
             i += 2
             at_line_start = False
+            only_ws_or_comments_on_line = False
             continue
 
-        at_line_start = ch == "\n"
+        if ch == "\n":
+            at_line_start = True
+            only_ws_or_comments_on_line = True
+        elif ch in " \t\v\f":
+            at_line_start = False
+        else:
+            at_line_start = False
+            only_ws_or_comments_on_line = False
         i += 1
 
     if pp_stack:
@@ -1988,8 +2026,11 @@ def _scan_active_blanks_and_strays(
     return blanks, stray_hits
 
 
-def _extract_active_pp_lines(code: str) -> str:
-    """提取活跃代码区（按 C99 Phase 3 剔除注释、剥离非 #include 字符串字面量及 #if 0 分支）中的预处理指令行。"""
+def _extract_active_pp_lines(code: str, *, assume_unknown_active: bool = False) -> str:
+    """提取活跃代码区（按 C99 Phase 3 剔除注释、剥离非 #include 字符串字面量及确定性死分支）中的预处理指令行。
+    assume_unknown_active=True 用于安全黑/白名单检查，将 #ifdef/#ifndef/未知 #if 及其 #elif/#else 均视为活跃；
+    assume_unknown_active=False 严格用于 <stdbool.h> 检测等需要确定性生效的场景。
+    """
     src = _strip_non_include_literals_for_pp(_strip_c_comments_phase3(_normalize_c99_phases(code)))
     active_lines: list[str] = []
     pp_stack: list[tuple[bool, bool | None, bool, bool]] = []
@@ -2011,22 +2052,22 @@ def _extract_active_pp_lines(code: str) -> str:
         if m_if:
             val = _eval_pp_const_expr((m_if.group(1) or "").strip())
             if val is None:
-                pp_stack.append((parent_ok, None, False, False))
+                pp_stack.append((parent_ok, None, parent_ok if assume_unknown_active else False, False))
             else:
                 taken = bool(val)
                 pp_stack.append((parent_ok, taken, parent_ok and taken, False))
         elif m_ifdef:
-            pp_stack.append((parent_ok, None, False, False))
+            pp_stack.append((parent_ok, None, parent_ok if assume_unknown_active else False, False))
         elif m_elif and pp_stack:
             p_ok, b_taken, _c_ok, seen_else = pp_stack.pop()
             if seen_else or b_taken is True:
                 pp_stack.append((p_ok, True, False, seen_else))
             elif b_taken is None:
-                pp_stack.append((p_ok, None, False, False))
+                pp_stack.append((p_ok, None, p_ok if assume_unknown_active else False, False))
             else:
                 val = _eval_pp_const_expr((m_elif.group(1) or "").strip())
                 if val is None:
-                    pp_stack.append((p_ok, None, False, False))
+                    pp_stack.append((p_ok, None, p_ok if assume_unknown_active else False, False))
                 else:
                     take = bool(val)
                     pp_stack.append((p_ok, take, p_ok and take, False))
@@ -2035,7 +2076,7 @@ def _extract_active_pp_lines(code: str) -> str:
             if seen_else:
                 pp_stack.append((p_ok, True, False, True))
             elif b_taken is None:
-                pp_stack.append((p_ok, None, False, True))
+                pp_stack.append((p_ok, True if assume_unknown_active else None, p_ok if assume_unknown_active else False, True))
             else:
                 take = not b_taken
                 pp_stack.append((p_ok, True, p_ok and take, True))
@@ -2086,7 +2127,7 @@ _CPP_REF_DECL_RE = re.compile(
     r"\b" + _STD_C_REF_TYPES
     + r"(?:[ \t]+(?:const|volatile)|[ \t]*\*)*[ \t]*&&?[ \t]*[A-Za-z_]\w*(?![A-Za-z0-9_])"
 )
-_UNSAFE_API_RE = re.compile(r"\b(?:gets|system)\s*\(|\bvoid\s+main\s*\(")
+_UNSAFE_API_RE = re.compile(r"\b(?:gets|system)\s*\(|\(+\s*(?:gets|system)\s*\)+\s*\(|\bvoid\s+main\s*\(")
 _DIGRAPH_RE = re.compile(r"<:|:>|<%|%>|%:%:|%:")
 _STDBOOL_INCLUDE_RE = re.compile(r"^[ \t\v\f]*(?:#|%:)[ \t\v\f]*include[ \t\v\f]*<\s*stdbool\.h\s*>", re.MULTILINE)
 _BOOL_KEYWORD_RE = re.compile(r"\b(?:bool|true|false)\b")
@@ -2098,20 +2139,26 @@ def _find_forbidden_cpp_or_unsafe(
     full_code: str | None = None,
     check_standalone_ref: bool = False,
 ) -> str | None:
-    """统一检测 C++ 语法/头文件、替代双字符组、禁用不安全函数与 void main()。"""
+    """统一检测 C++ 语法/非白名单头文件、替代双字符组、禁用不安全函数与 void main()。"""
     src_norm = _normalize_c99_phases(code)
     stripped = _strip_c_comments_and_strings_preserve_offsets(src_norm)
-    active_pp = _extract_active_pp_lines(src_norm)
-    header_pp = _extract_active_pp_lines(full_code) if full_code is not None else active_pp
+    active_pp = _extract_active_pp_lines(src_norm, assume_unknown_active=True)
+    header_pp = _extract_active_pp_lines(full_code, assume_unknown_active=False) if full_code is not None else _extract_active_pp_lines(src_norm, assume_unknown_active=False)
 
-    if _CPP_BAD_HEADER_RE.search(active_pp):
-        return "检测到非 C99 头文件或平台/C++ 头文件（如 iostream/vector/conio.h/windows.h）。"
+    for raw_pp in active_pp.split("\n"):
+        pp_s = raw_pp.lstrip(" \t\v\f")
+        m_inc = re.match(r"^(?:#|%:)[ \t\v\f]*include\b(.*)$", pp_s)
+        if m_inc:
+            inc_rest = m_inc.group(1).strip()
+            m_hdr = re.fullmatch(r"<[ \t\v\f]*([A-Za-z0-9_./+-]+)[ \t\v\f]*>", inc_rest)
+            if not m_hdr or m_hdr.group(1) not in _ALLOWED_C99_HEADERS:
+                return "检测到非 C99 白名单头文件（如 C++ 头文件、系统/平台头文件或引号头文件）。"
     if _DIGRAPH_RE.search(stripped):
         return "检测到 C99 替代双字符组（<: :> <% %>），请使用标准方括号或花括号。"
     if _CPP_TOKEN_RE.search(stripped):
         return "检测到 C++ 语法关键字或流操作，必须严格遵循 C99 标准。"
     if _CPP_REF_PARAM_RE.search(stripped) or (check_standalone_ref and _CPP_REF_DECL_RE.search(stripped)):
-        return "检测到 C++ 引用参数语法（& / &&），C99 需改用指针参数。"
+        return "检测到 C++ 引用参数或引用声明语法（& / &&），C99 需改用指针。"
     if _UNSAFE_API_RE.search(stripped):
         return "检测到禁用不安全调用或非标准入口（gets/system/void main）。"
     if _BOOL_KEYWORD_RE.search(stripped) and not _STDBOOL_INCLUDE_RE.search(header_pp):
@@ -2130,9 +2177,11 @@ _CODE_LEAK_PATTERNS = (
     re.compile(
         r"(?:应改为|直接填入|直接写成|改成|写成|填成|改为|填入)[^。\r\n]{0,30}"
         r"(?:<=|>=|==|!=|\+=|-=|\*=|/=|%=|&&|\|\||<<|>>|/\s*\d+\.\d+|"
-        r"[A-Za-z0-9_)]\s*(?:[+\-*/%<>]=?|=)\s*[A-Za-z0-9_'(])"
+        r"[A-Za-z0-9_)]\s*(?:[+*/%<>]=?|=)\s*[A-Za-z0-9_'(]|"
+        r"[A-Za-z0-9_)]\s+-\s+[A-Za-z0-9_'(])"
     ),
 )
+_SHORT_CHAR_LIT_RE = re.compile(r"'(?:\\(?:[abfnrtv\\'\"?]|x[0-9a-fA-F]{1,2}|[0-7]{1,3})|[^'\\\r\n])'")
 _IO_CALL_LEAK_RE = re.compile(
     r"\b(?:printf|scanf|fprintf|fscanf|sprintf|sscanf|puts|fgets)\s*\("
 )
@@ -2144,14 +2193,13 @@ _CPP_TYPE_RE = re.compile(
 
 
 def _collapse_block_comments_keep_strings(text: str) -> str:
-    """将 /* ... */ 块注释折叠为单个空格（保留字符串字面量与 URL 中的 //），防止注释插断绕过防泄密检测。"""
+    """将 /* ... */ 块注释折叠为单个空格（保留字符串字面量、合法短字符字面量与 URL 中的 //），防止注释插断或英文撇号绕过防泄密检测。"""
     if "/*" not in text:
         return text
     out: list[str] = []
     i = 0
     n = len(text)
     in_str = False
-    in_char = False
     escaped = False
     while i < n:
         ch = text[i]
@@ -2166,14 +2214,13 @@ def _collapse_block_comments_keep_strings(text: str) -> str:
                 in_str = False
             i += 1
             continue
-        if in_char:
+        if ch == "'":
+            m_ch = _SHORT_CHAR_LIT_RE.match(text, i)
+            if m_ch:
+                out.append(m_ch.group(0))
+                i = m_ch.end()
+                continue
             out.append(ch)
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == "'":
-                in_char = False
             i += 1
             continue
         if ch == "/" and nxt == "*":
@@ -2185,8 +2232,6 @@ def _collapse_block_comments_keep_strings(text: str) -> str:
             continue
         if ch == '"':
             in_str = True
-        elif ch == "'":
-            in_char = True
         out.append(ch)
         i += 1
     return "".join(out)
@@ -2995,7 +3040,17 @@ def _find_blank_in_uncalled_static_function(
         body_text, body_end = body_info
         if "__SCAFFOLD_BLANK_" not in body_text:
             continue
-        if any((fname in txt) or ("调用" in txt) for txt in extra_texts):
+        is_static_fn = bool(re.search(r"\bstatic\b", stripped[m.start() : m.start(1)]))
+        fname_mentioned = any(
+            re.search(rf"(?<![A-Za-z0-9_]){re.escape(fname)}(?![A-Za-z0-9_])", txt)
+            for txt in extra_texts
+        )
+        # 仅非 static 教学自定义函数允许由“调用自定义函数/该函数/上述函数”豁免（如第5章留空函数调用点），绝不因泛型“调用 printf”放行
+        generic_fn_call_hint = (not is_static_fn) and any(
+            any(tok in txt for tok in ("调用自定义函数", "调用该函数", "调用上述函数", "调用此函数"))
+            for txt in extra_texts
+        )
+        if fname_mentioned or generic_fn_call_hint:
             continue
         ref_matches = list(re.finditer(rf"\b{re.escape(fname)}\b", stripped))
         is_referenced = False
@@ -3018,13 +3073,41 @@ def _find_blank_in_uncalled_static_function(
 
 
 _MERMAID_HTML_TAG_RE = re.compile(
+    r"<(?:!|\?)|"
     r"<[ \t]*/?[ \t]*(?:"
     r"(?:script|iframe|img|svg|object|embed|style|link|meta|"
-    r"div|span|br|strong|em|table|tr|td|th|foreignObject|animate|set)\b[^>]*|"
-    r"(?:a|b|i|p)(?=[ \t]*/?>|[ \t]+[A-Za-z_:][\w:.-]*[ \t]*=)[^>]*"
-    r")>",
+    r"foreignObject|animate|math|mtext|details|summary|noscript|"
+    r"template|textarea|title|desc|use|image|discard)(?=[\s/>]|$)"
+    r"|(?:div|span|br|strong|em|table|tr|td|th|set)\b[^>]*>"
+    r"|(?:a|b|i|p)(?=\s*/?>|\s+[A-Za-z_:][\w:.-]*\s*=)"
+    r")",
     re.IGNORECASE,
 )
+
+
+def _strip_mermaid_line_comments(text: str) -> str:
+    """按双引号状态剥离 Mermaid %% 行注释，避免注释里的未配对引号吞掉下一行的 click/style 指令。"""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_quotes = False
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            in_quotes = not in_quotes
+            out.append(ch)
+            i += 1
+            continue
+        if not in_quotes and ch == "%" and i + 1 < n and text[i + 1] == "%":
+            nl = text.find("\n", i + 2)
+            if nl == -1:
+                break
+            out.append("\n")
+            i = nl + 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _validate_mermaid_safe(mermaid_clean: str) -> None:
@@ -3039,15 +3122,16 @@ def _validate_mermaid_safe(mermaid_clean: str) -> None:
     if _MERMAID_HTML_TAG_RE.search(mermaid_clean):
         raise ScaffoldQualityError("流程图包含不允许的 HTML/SVG 标签。")
 
-    # 剥离双引号文本（含多行）后检查交互指令 click 与 url() 样式注入
-    outside_quotes = re.sub(r'"[^"]*"', '""', mermaid_clean)
+    # 先剥离 %% 行注释，再剥离双引号文本（含多行），防止注释中的孤立引号掩盖下一行的交互/样式注入
+    no_comments = _strip_mermaid_line_comments(mermaid_clean)
+    outside_quotes = re.sub(r'"[^"]*"', '""', no_comments)
     if re.search(r"\bclick\b", outside_quotes, re.IGNORECASE):
         raise ScaffoldQualityError("流程图包含不允许的交互指令（click）。")
-    if re.search(r"\b(?:linkStyle|classDef)\b[^\r\n]*url\s*\(", outside_quotes, re.IGNORECASE):
-        raise ScaffoldQualityError("流程图样式指令中不允许包含 url()。")
+    if re.search(r"\burl\s*\(", outside_quotes, re.IGNORECASE):
+        raise ScaffoldQualityError("流程图指令或未加引号文本中不允许包含 url()。")
 
     # 检查节点/边标签内部是否出现 '='（支持多行引号标签）
-    for m_q in re.finditer(r'"([^"]*)"', mermaid_clean):
+    for m_q in re.finditer(r'"([^"]*)"', no_comments):
         if "=" in m_q.group(1):
             raise ScaffoldQualityError("流程图节点或边标签内不允许出现等号（=）。")
     for m_edge in re.finditer(r"\|([^|\r\n]+)\|", outside_quotes):
@@ -3078,8 +3162,8 @@ def _validate_scaffold_quality(result: ScaffoldResponse, chapter: str = "") -> N
 
     stripped = _strip_c_comments_and_strings(code)
 
-    # 2. 严禁混入 C++ 语法或禁用不安全 API
-    cpp_err = _find_forbidden_cpp_or_unsafe(code, full_code=code)
+    # 2. 严禁混入 C++ 语法（含局部引用声明）或禁用不安全 API
+    cpp_err = _find_forbidden_cpp_or_unsafe(code, full_code=code, check_standalone_ref=True)
     if cpp_err:
         raise ScaffoldQualityError(f"骨架代码不符合 C99 约束：{cpp_err}")
 
@@ -3368,6 +3452,13 @@ async def call_single_provider(
             f"\n\n【上一次输出未通过系统硬校验，原因】：{_sanitize_single_line_for_prompt(repair_feedback, 300)}\n"
             "请修正上述问题后重新输出完整、合法的纯 JSON 对象（不要输出任何解释文字或 Markdown 围栏）。"
         )
+
+    ok_url, _url_status, url_err = await _validate_outbound_url_runtime(
+        provider.base_url,
+        fail_closed_on_dns_error=True,
+    )
+    if not ok_url:
+        raise ValueError(url_err)
 
     async with httpx.AsyncClient(follow_redirects=False, timeout=timeout_seconds) as http_client:
         async with AsyncOpenAI(
@@ -3753,18 +3844,31 @@ def _collect_pointer_info(code: str, scope_offset: int | None = None) -> _Pointe
     float_var_ids: set[str] = set()
     float_func_ids: set[str] = set()
 
-    # 识别 typedef ... *alias; 并记录指针星号层数（支持 typedef 链）
+    # 识别 typedef ... *alias; 并记录指针星号层数与底层类型类别（支持 typedef 链与紧凑写法 typedef int* IntPtr;）
     ptr_typedefs: dict[str, int] = {}
+    ptr_typedef_kind: dict[str, str] = {}
     for m_td in re.finditer(
-        r"\btypedef[ \t]+(?:(?:const|volatile|struct[ \t]+\w+|\w+)[ \t]+){1,4}(\*+)[ \t]*([A-Za-z_]\w*)[ \t]*;",
+        r"\btypedef[ \t]+(?:(?:const|volatile|struct[ \t]+\w+|\w+)[ \t]+){0,3}(?:const|volatile|struct[ \t]+\w+|\w+)[ \t]*(\*+)[ \t]*([A-Za-z_]\w*)[ \t]*;",
         scoped_for_typedefs,
     ):
         td_full = m_td.group(0)
+        td_base = td_full[: m_td.start(1) - m_td.start(0)]
         extra_stars = 0
+        td_kind = ""
         for prev_alias, prev_stars in ptr_typedefs.items():
-            if re.search(rf"\b{re.escape(prev_alias)}\b", td_full[: m_td.start(1) - m_td.start(0)]):
+            if re.search(rf"\b{re.escape(prev_alias)}\b", td_base):
                 extra_stars = max(extra_stars, prev_stars)
-        ptr_typedefs[m_td.group(2)] = m_td.group(1).count("*") + extra_stars
+                td_kind = ptr_typedef_kind.get(prev_alias, "non_char")
+        if not td_kind:
+            if re.search(r"\bchar\b", td_base):
+                td_kind = "char"
+            elif re.search(r"\bvoid\b", td_base):
+                td_kind = "void"
+            else:
+                td_kind = "non_char"
+        alias_name = m_td.group(2)
+        ptr_typedefs[alias_name] = m_td.group(1).count("*") + extra_stars
+        ptr_typedef_kind[alias_name] = td_kind
 
     # 识别返回 float/double 的函数名（允许返回类型与函数名换行）
     for m_fn in re.finditer(
@@ -3813,27 +3917,34 @@ def _collect_pointer_info(code: str, scope_offset: int | None = None) -> _Pointe
             return
         if shadow:
             _clear_id(name)
-        is_char_type = base_type == "char"
-        is_non_char_scalar_type = (
-            base_type in {"int", "double", "float", "long", "short", "size_t", "signed", "unsigned", "bool"}
-            or base_type.endswith("_t")
-        )
+        if base_type in ptr_typedef_kind:
+            td_kind = ptr_typedef_kind[base_type]
+            is_char_type = td_kind == "char"
+            is_non_char_scalar_type = td_kind == "non_char"
+            is_void_type = td_kind == "void"
+        else:
+            is_char_type = base_type == "char"
+            is_void_type = base_type == "void"
+            is_non_char_scalar_type = (
+                base_type in {"int", "double", "float", "long", "short", "size_t", "signed", "unsigned", "bool"}
+                or base_type.endswith("_t")
+            )
         if star_count >= 2:
             if dim_count == 0:
                 double_pointer_ids.add(name)
                 pointer_ids.add(name)
-                if not is_char_type and base_type != "void":
+                if not is_char_type and not is_void_type:
                     non_char_pointer_ids.add(name)
             else:
                 pointer_array_ids.add(name)
                 array_dims[name] = dim_count
-                if not is_char_type and base_type != "void":
+                if not is_char_type and not is_void_type:
                     non_char_array_ids.add(name)
         elif star_count == 1:
             if dim_count >= 1:
                 pointer_array_ids.add(name)
                 array_dims[name] = dim_count
-                if not is_char_type and base_type != "void":
+                if not is_char_type and not is_void_type:
                     non_char_array_ids.add(name)
             else:
                 pointer_ids.add(name)
@@ -3863,6 +3974,44 @@ def _collect_pointer_info(code: str, scope_offset: int | None = None) -> _Pointe
             elif is_char_type or is_non_char_scalar_type:
                 non_char_scalar_ids.add(name)
 
+    def _extract_top_level_decl_tail(seg_text: str, start: int) -> str:
+        """提取声明语句尾部直至顶层 ';' 的内容，剥离平衡 (...)/{...} 内部（保留顶层 ',' 与数组方括号）。"""
+        out: list[str] = []
+        p_depth = 0
+        b_depth = 0
+        br_depth = 0
+        idx = start
+        n_seg = len(seg_text)
+        while idx < n_seg:
+            ch = seg_text[idx]
+            if ch == ";" and p_depth == 0 and b_depth == 0 and br_depth == 0:
+                return "".join(out)
+            if ch == "(":
+                p_depth += 1
+            elif ch == ")":
+                if p_depth == 0:
+                    return ""
+                p_depth -= 1
+            elif ch == "{":
+                br_depth += 1
+            elif ch == "}":
+                if br_depth == 0:
+                    return ""
+                br_depth -= 1
+            elif ch == "[":
+                if p_depth == 0 and br_depth == 0:
+                    out.append("[" if b_depth == 0 else " ")
+                b_depth += 1
+            elif ch == "]":
+                if b_depth > 0:
+                    b_depth -= 1
+                    if p_depth == 0 and br_depth == 0 and b_depth == 0:
+                        out.append("]")
+            elif p_depth == 0 and br_depth == 0:
+                out.append(ch if b_depth == 0 else " ")
+            idx += 1
+        return ""
+
     def _parse_segment(seg: str, *, is_param: bool, shadow: bool) -> None:
         if not seg:
             return
@@ -3879,10 +4028,8 @@ def _collect_pointer_info(code: str, scope_offset: int | None = None) -> _Pointe
                 continue
             tail_pos = m.end()
             if tail_pos < len(seg):
-                line_end = seg.find(";", tail_pos)
-                paren_end = seg.find(")", tail_pos)
-                if line_end != -1 and (paren_end == -1 or line_end < paren_end):
-                    sub_seg = seg[tail_pos:line_end]
+                sub_seg = _extract_top_level_decl_tail(seg, tail_pos)
+                if sub_seg:
                     for cm in re.finditer(
                         r",[ \t]*((?:\*[ \t]*(?:(?:const|volatile|restrict)[ \t]+){0,3})*)([A-Za-z_]\w*)((?:[ \t]*\[[^\]\n]{0,32}\]){0,3})(?![ \t]*\()",
                         sub_seg,
@@ -4262,7 +4409,16 @@ def _find_scanf_missing_ampersand(
         eff_non_char_ptrs = call_p_info.non_char_pointer_ids if call_p_info is not None else non_char_ptrs
         eff_non_char_arrs = call_p_info.non_char_array_ids if call_p_info is not None else non_char_arrs
 
-        for spec, (raw_arg, arg_start, arg_end) in zip(specs, value_args):
+        is_secure_scanf = fn_name.endswith("_s")
+        arg_idx = 0
+        for spec in specs:
+            if arg_idx >= len(value_args):
+                break
+            raw_arg, arg_start, arg_end = value_args[arg_idx]
+            arg_idx += 1
+            if is_secure_scanf and (spec == "c" or spec == "s" or spec.startswith("[")):
+                # *_s 安全版对 %c / %s / %[ 额外消耗一个缓冲区长度参数
+                arg_idx += 1
             if use_spans and not _spans_overlap(arg_start, arg_end, blank_spans or []):
                 continue
             arg = _unwrap_outer_parens(raw_arg)
@@ -4283,8 +4439,16 @@ def _find_scanf_missing_ampersand(
                     f"请改为传入有效变量的地址（例如 &变量名），不能传 {arg}。",
                 )
 
-            # %s / %[ 需指向字符缓冲区；拦截标量变量、&标量、非字符数组/指针及下标降维后的单个字符元素
+            # %s / %[ 需指向字符缓冲区；拦截标量变量、*p 解引用、&标量/&指针、非字符数组/指针及单个字符元素
             if spec == "s" or spec.startswith("["):
+                m_deref_s = deref_re.fullmatch(arg)
+                if m_deref_s:
+                    inner_name = m_deref_s.group(1) or m_deref_s.group(2)
+                    if inner_name not in eff_dp_ids:
+                        return (
+                            f"调用 {fn_name} 使用 %{spec} 读取字符串时传递了解引用值 {arg} 而非字符缓冲区指针，运行时会导致崩溃或越界！",
+                            f"若 {inner_name} 已是 char * 缓冲区指针，请直接传 {inner_name}，不要加 *。",
+                        )
                 if re.fullmatch(r"[A-Za-z_]\w*", arg):
                     if arg in eff_non_char:
                         return (
@@ -4302,6 +4466,12 @@ def _find_scanf_missing_ampersand(
                     return (
                         f"调用 {fn_name} 使用 %{spec} 读取字符串时传入了单个变量地址 &{scalar_name}，缓冲区不足会导致内存越界！",
                         f"%{spec} 应传入足够长度的 char 数组名（如 char buf[64]），而不是单个变量地址 &{scalar_name}。",
+                    )
+                if m_addr and m_addr.group(1) in eff_p_ids:
+                    ptr_name = m_addr.group(1)
+                    return (
+                        f"调用 {fn_name} 使用 %{spec} 读取字符串时对指针/数组 {ptr_name} 多加了取地址符 &，会导致类型不匹配或崩溃！",
+                        f"请直接传入 {ptr_name} 而不要写 &{ptr_name}。",
                     )
                 m_s_arr = re.match(r"^([A-Za-z_]\w*)[ \t]*\[", arg)
                 if m_s_arr and lvalue_re.fullmatch(arg):
@@ -4827,8 +4997,13 @@ def _is_inside_non_float_call_arg(prefix_masked: str, marker_skeleton: str) -> b
             return True
         if fn_name in _MATH_DOUBLE_FUNCS or fn_name in {"printf", "fprintf", "sprintf", "snprintf"}:
             return False
-        # 若找到该函数定义/声明且无 double/float 参数，视为整型/非浮点调用参数
-        m_sig = re.search(rf"\b{re.escape(fn_name)}\s*\(([^;{{}}]*)\)", marker_skeleton)
+        # 若找到该函数定义/声明（锚定返回类型与函数体/分号，排除更早的调用点）且无 double/float 参数，视为整型/非浮点调用参数
+        m_sig = re.search(
+            rf"(?:^|[;\n{{}}])[ \t]*(?:(?:static|inline|extern|const|volatile|unsigned|signed|long|short)[ \t]+)*"
+            rf"(?!return\b|if\b|while\b|for\b|switch\b|else\b|do\b)(?:struct[ \t]+\w+|[A-Za-z_]\w*)(?:[ \t]*\*+)?[ \t\r\n]+"
+            rf"(?!return\b|if\b|while\b|for\b|switch\b|else\b|do\b){re.escape(fn_name)}[ \t]*\(([^;{{}}]*)\)[ \t]*(?:;|\{{)",
+            marker_skeleton,
+        )
         if m_sig:
             param_txt = m_sig.group(1)
             if not re.search(r"\b(?:double|float)\b", param_txt):
@@ -4975,6 +5150,8 @@ def _parse_int_operand_value(raw: str) -> int | None:
     try:
         if core.lower().startswith("0x"):
             return sign * int(core, 16)
+        if core.startswith("0") and len(core) > 1:
+            return sign * int(core, 8)
         return sign * int(core, 10)
     except ValueError:
         return None
@@ -5020,6 +5197,10 @@ def _has_truncating_int_division(stripped_ans: str) -> tuple[int, int] | None:
                     break
                 p_depth -= 1
             elif p_depth == 0 and ch in "+-,;?:&|=<>!":
+                if ch in "+-" and idx >= 2 and stripped_ans[idx - 1] in "eE" and (
+                    stripped_ans[idx - 2].isdigit() or stripped_ans[idx - 2] == "."
+                ):
+                    continue
                 chain_start = idx + 1
                 break
         else:
@@ -5214,11 +5395,85 @@ def _find_safe_compiler() -> tuple[str, str]:
     return "", ""
 
 
+def _compiler_stat_sig(compiler_path: str) -> tuple[int | None, int | None]:
+    try:
+        st = os.stat(compiler_path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (None, None)
+
+
+def _communicate_bounded(
+    proc: subprocess.Popen[str],
+    *,
+    input_text: str | None = None,
+    timeout: float = 5.0,
+    max_chars: int = 262144,
+) -> tuple[str, str]:
+    """受输出上限保护的进程通信；兼容单测注入的非 Popen 假进程替身。"""
+    if not isinstance(proc, _REAL_SUBPROCESS_POPEN):
+        if input_text is None:
+            return proc.communicate(timeout=timeout)
+        return proc.communicate(input=input_text, timeout=timeout)
+
+    def _drain_stream(stream: Any, bucket: list[str]) -> None:
+        if stream is None:
+            return
+        kept = 0
+        try:
+            while True:
+                chunk = stream.read(8192)
+                if not chunk:
+                    break
+                if kept < max_chars:
+                    remain = max_chars - kept
+                    piece = chunk[:remain]
+                    bucket.append(piece)
+                    kept += len(piece)
+        except (OSError, ValueError):
+            pass
+
+    def _feed_stdin(stream: Any, text: str) -> None:
+        if stream is None:
+            return
+        try:
+            stream.write(text)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+        finally:
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+
+    out_chunks: list[str] = []
+    err_chunks: list[str] = []
+    t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, out_chunks), daemon=True)
+    t_err = threading.Thread(target=_drain_stream, args=(proc.stderr, err_chunks), daemon=True)
+    t_in: threading.Thread | None = None
+    t_out.start()
+    t_err.start()
+    if input_text is not None:
+        t_in = threading.Thread(target=_feed_stdin, args=(proc.stdin, input_text), daemon=True)
+        t_in.start()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise
+    t_out.join(timeout=1.0)
+    t_err.join(timeout=1.0)
+    if t_in is not None:
+        t_in.join(timeout=0.5)
+    return "".join(out_chunks), "".join(err_chunks)
+
+
 def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
-    """探测编译器实际类型（带缓存），避免 macOS 上 /usr/bin/gcc 实为 Apple Clang 导致传入不支持参数。"""
-    cached = _COMPILER_KIND_CACHE.get(compiler_path)
-    if cached:
-        return cached
+    """探测编译器实际类型（带线程安全与文件版本校验的缓存），避免 macOS 上 /usr/bin/gcc 实为 Apple Clang 导致传入不支持参数。"""
+    sig = _compiler_stat_sig(compiler_path)
+    with _COMPILER_KIND_LOCK:
+        cached = _COMPILER_KIND_CACHE.get(compiler_path)
+        if cached and _COMPILER_KIND_META.get(compiler_path) == sig:
+            return cached
     detected = fallback_name
     popen_kwargs: dict[str, Any] = {
         "stdout": subprocess.PIPE,
@@ -5229,6 +5484,7 @@ def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
         "env": _build_compiler_env(),
     }
     if os.name == "nt":
+        # Windows 上隐藏控制台窗口；进程树清理通过 taskkill.exe /PID <pid> /T /F 完成
         popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         popen_kwargs["start_new_session"] = True
@@ -5236,13 +5492,16 @@ def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
     probe_ok = False
     try:
         proc = subprocess.Popen([compiler_path, "--version"], **popen_kwargs)
-        stdout, stderr = proc.communicate(timeout=3.0)
-        probe_ok = True
+        stdout, stderr = _communicate_bounded(proc, timeout=3.0)
         banner = ((stdout or "") + "\n" + (stderr or "")).lower()
+        recognized = False
         if "clang" in banner:
             detected = "clang"
+            recognized = True
         elif "gcc" in banner or "free software foundation" in banner:
             detected = "gcc"
+            recognized = True
+        probe_ok = (proc.returncode == 0) and recognized
     except subprocess.TimeoutExpired:
         # 探测同样按进程组强杀，避免挂起的编译器包装脚本留下孤儿子进程
         if proc is not None:
@@ -5255,6 +5514,10 @@ def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
     except Exception:
         if proc is not None and proc.poll() is None:
             _kill_process_tree(proc)
+            try:
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
         detected = fallback_name
     finally:
         if proc is not None:
@@ -5264,9 +5527,11 @@ def _probe_compiler_kind(compiler_path: str, fallback_name: str) -> str:
                         stream.close()
                     except OSError:
                         pass
-    # 仅在探测真正完成时写入缓存；超时 / 异常属于瞬时失败，缓存 fallback 会在编译器恢复或替换后长期给出错误类型
+    # 仅在退出码为 0 且输出包含可识别编译器签名时写入缓存，防止瞬时故障或伪装输出投毒缓存
     if probe_ok:
-        _COMPILER_KIND_CACHE[compiler_path] = detected
+        with _COMPILER_KIND_LOCK:
+            _COMPILER_KIND_CACHE[compiler_path] = detected
+            _COMPILER_KIND_META[compiler_path] = sig
     return detected
 
 
@@ -5294,6 +5559,8 @@ def _validate_code_for_compiler(
     code_no_strings = _strip_c_comments_and_strings_preserve_offsets(comment_stripped)
     if re.search(r"\b_Pragma\b", code_no_strings):
         return False, "出于安全限制，不允许使用 _Pragma 运算符。"
+    if re.search(r"\b__has_include(?:_next)?\b", code_no_strings):
+        return False, "出于安全限制，不允许使用 __has_include / __has_include_next 运算符。"
 
     define_count = 0
     macro_info: dict[str, dict[str, Any]] = {}
@@ -5442,18 +5709,24 @@ def _validate_code_for_compiler(
         if t_amp > 64 or a_amp > 16:
             return False, "出于安全限制，检测到潜在的指数级宏展开风险，已跳过本地编译器检查。"
 
-    # 3. 检查调用点的嵌套放大型宏调用炸弹（如 E(E(E(...)))）
+    # 3. 检查调用点（含对象式别名与 #if/#elif 表达式）的嵌套放大型宏调用炸弹（如 E(E(E(...)))）
     amp_macros = {
         name: arg_amp_memo[name]
         for name in defined_names
-        if macro_info[name]["is_func"] and arg_amp_memo[name] >= 2
+        if arg_amp_memo[name] >= 2
     }
     if amp_macros:
-        # 仅扫描非预处理指令行
-        non_pp_lines = [
-            ln for ln in code_no_strings.split("\n") if not ln.lstrip(" \t\v\f").startswith("#")
-        ]
-        scan_body = "\n".join(non_pp_lines)
+        # 扫描非预处理指令行，以及 #if / #elif 条件表达式（防在预处理表达式内隐藏宏炸弹）
+        scan_lines: list[str] = []
+        for ln in code_no_strings.split("\n"):
+            ls = ln.lstrip(" \t\v\f")
+            if ls.startswith("#"):
+                m_pp_expr = re.match(r"^#[ \t\v\f]*(?:if|elif)\b(.*)$", ls)
+                if m_pp_expr:
+                    scan_lines.append(m_pp_expr.group(1))
+            else:
+                scan_lines.append(ln)
+        scan_body = "\n".join(scan_lines)
         amp_stack: list[int] = []
         cur_amp = 1
         last_ident = ""
@@ -5589,6 +5862,7 @@ def _run_local_c_syntax_check_impl(
         "env": _build_compiler_env(),
     }
     if os.name == "nt":
+        # Windows 上隐藏控制台窗口；进程树清理通过 taskkill.exe /PID <pid> /T /F 完成
         popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         popen_kwargs["start_new_session"] = True
@@ -5596,7 +5870,7 @@ def _run_local_c_syntax_check_impl(
     proc: subprocess.Popen[str] | None = None
     try:
         proc = subprocess.Popen(cmd, **popen_kwargs)
-        _stdout, stderr = proc.communicate(input=filled_code, timeout=5.0)
+        _stdout, stderr = _communicate_bounded(proc, input_text=filled_code, timeout=5.0)
         raw_lines = [
             _sanitize_compiler_diagnostic(ln)
             for ln in (stderr or "").splitlines()
@@ -5620,6 +5894,10 @@ def _run_local_c_syntax_check_impl(
     except Exception as exc:
         if proc is not None and proc.poll() is None:
             _kill_process_tree(proc)
+            try:
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
         logger.warning("本地编译器语法体检跳过: %s", _redact_secrets(str(exc)))
         return False, "", [], False
     finally:
@@ -5696,7 +5974,7 @@ def _evaluate_rule_based_check(
                         id=bid,
                         status=severity,
                         feedback=msg,
-                        counterexample=rule.get("counterexample", ""),
+                        counterexample="" if severity == "warn" else rule.get("counterexample", ""),
                     )
                 )
                 if severity == "retry":
@@ -5792,6 +6070,13 @@ async def call_provider_for_check(
         f"{diag_block}\n"
         f"请严格返回包含 all_passed、summary、items（覆盖空位 {blank_ids}）的纯 JSON 对象，绝不泄露标准答案代码。"
     )
+    ok_url, _url_status, url_err = await _validate_outbound_url_runtime(
+        provider.base_url,
+        fail_closed_on_dns_error=True,
+    )
+    if not ok_url:
+        raise ValueError(url_err)
+
     async with httpx.AsyncClient(follow_redirects=False, timeout=timeout_seconds) as http_client:
         async with AsyncOpenAI(
             api_key=provider.api_key,
@@ -5902,6 +6187,13 @@ async def call_provider_for_transfer(
         f"{avoid_line}"
         "请生成一道保持核心思维同构、但场景或边界略有变化的新 C99 练习题，严格返回纯 JSON 对象。"
     )
+    ok_url, _url_status, url_err = await _validate_outbound_url_runtime(
+        provider.base_url,
+        fail_closed_on_dns_error=True,
+    )
+    if not ok_url:
+        raise ValueError(url_err)
+
     async with httpx.AsyncClient(follow_redirects=False, timeout=timeout_seconds) as http_client:
         async with AsyncOpenAI(
             api_key=provider.api_key,
@@ -6049,6 +6341,18 @@ _DEFAULT_HTML_CSP = (
     "frame-ancestors 'none'; "
     "connect-src 'self'"
 )
+# 仅放宽 FastAPI 自动生成的 /docs 与 /redoc 调试页以加载 jsdelivr 静态资源，主页面 / 保持严格离线 CSP
+_DOCS_HTML_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "img-src 'self' data: blob: https://cdn.jsdelivr.net; "
+    "font-src 'self' data: https://cdn.jsdelivr.net; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "connect-src 'self' https://cdn.jsdelivr.net"
+)
 
 
 @app.middleware("http")
@@ -6089,7 +6393,10 @@ async def enforce_loopback_host_and_origin(request: Request, call_next: Any) -> 
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     content_type = response.headers.get("content-type", "").lower()
-    if path in {"/docs", "/redoc"} or "text/html" in content_type:
+    if path in {"/docs", "/redoc"}:
+        response.headers.setdefault("Content-Security-Policy", _DOCS_HTML_CSP)
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+    elif "text/html" in content_type:
         response.headers.setdefault("Content-Security-Policy", _DEFAULT_HTML_CSP)
         response.headers.setdefault("Referrer-Policy", "no-referrer")
     return response
@@ -6241,6 +6548,68 @@ def _targets_own_loopback_port(target_host: str, target_port: int, request: Requ
     return target_port in own_ports
 
 
+async def _validate_outbound_url_runtime(
+    base_url: str,
+    *,
+    request_port: int | None = None,
+    fail_closed_on_dns_error: bool = True,
+) -> tuple[bool, int, str]:
+    """统一出站 Base URL 校验：静态 URL 规则 + 禁回连自身端口 + DNS 解析后 IP 禁区拦截。
+    返回 (ok, status_code, message)；status_code==400 表示硬策略拒绝，status_code==0 表示 DNS 解析失败或超时。
+    """
+    url_ok, url_msg = _validate_base_url(base_url)
+    if not url_ok:
+        return False, 400, url_msg
+    eff = _effective_origin_and_path(base_url)
+    if eff is None:
+        return False, 400, "Base URL 格式无效。"
+    _scheme, target_host, target_port, _norm_path = eff
+    if target_host in _LOOPBACK_HOSTS:
+        own_ports: set[int] = set()
+        env_port = os.getenv("C_SCAFFOLD_LISTEN_PORT", "").strip()
+        if env_port.isdigit():
+            own_ports.add(int(env_port))
+        if request_port is not None:
+            own_ports.add(request_port)
+        if target_port in own_ports:
+            return False, 400, "出于安全限制，不允许将 Base URL 指向当前服务自身端口。"
+        return True, 200, ""
+
+    try:
+        ipaddress.ip_address(target_host)
+    except ValueError:
+        try:
+            addr_infos = await asyncio.wait_for(
+                asyncio.to_thread(
+                    socket.getaddrinfo, target_host, target_port, 0, socket.SOCK_STREAM
+                ),
+                timeout=5.0,
+            )
+        except TimeoutError:
+            if not fail_closed_on_dns_error:
+                return True, 200, ""
+            return False, 0, "域名解析超时（>5s），请检查网络连接或代理设置。"
+        except (socket.gaierror, OSError):
+            if not fail_closed_on_dns_error:
+                return True, 200, ""
+            return False, 0, "无法解析目标域名，请检查 Base URL 地址或网络连接。"
+        if not addr_infos:
+            return False, 400, "出于安全限制，目标域名未返回有效 IP 地址，已拒绝连接。"
+        for info in addr_infos:
+            raw_ip = str(info[4][0]).split("%", 1)[0]
+            try:
+                resolved_ip = ipaddress.ip_address(raw_ip)
+            except ValueError:
+                return False, 400, "出于安全限制，目标域名返回了无法解析的 IP 地址，已拒绝连接。"
+            if _is_blocked_ip(resolved_ip):
+                is_fake_ip = any(emb in _FAKE_IP_BENCHMARK_NET for emb in _extract_embedded_ipv4(resolved_ip))
+                msg = "出于安全限制，目标域名解析到了内网、回环、链路本地、组播或保留 IP 地址，已拒绝连接。"
+                if is_fake_ip:
+                    msg += "（检测到 198.18.0.0/15 网段：若本机开启了 Clash/Mihomo Fake-IP TUN 模式，请改用系统代理、关闭 Fake-IP 或将该域名加入 fake-ip-filter 后重试。）"
+                return False, 400, msg
+    return True, 200, ""
+
+
 @app.post("/api/config")
 async def update_api_config(payload: ConfigUpdateRequest, request: Request) -> JSONResponse:
     """更新并持久化主通道 API 配置或一键恢复免费默认通道（即时热生效，无需重启）。"""
@@ -6286,19 +6655,18 @@ async def update_api_config(payload: ConfigUpdateRequest, request: Request) -> J
                 content={"error": "INVALID_MODEL", "message": model_msg},
             )
 
+    req_port = request.url.port if request.url.port is not None else 80
     if payload.mock_mode and (not base_url or not model):
         if base_url:
-            url_ok, url_msg = _validate_base_url(base_url)
+            url_ok, _url_status, url_msg = await _validate_outbound_url_runtime(
+                base_url,
+                request_port=req_port,
+                fail_closed_on_dns_error=False,
+            )
             if not url_ok:
                 return JSONResponse(
                     status_code=400,
                     content={"error": "INVALID_BASE_URL", "message": url_msg},
-                )
-            eff_mock = _effective_origin_and_path(base_url)
-            if eff_mock is not None and _targets_own_loopback_port(eff_mock[1], eff_mock[2], request):
-                return JSONResponse(
-                    status_code=400,
-                    content={"error": "INVALID_BASE_URL", "message": "出于安全限制，不允许将 Base URL 指向当前服务自身端口。"},
                 )
         mock_updates: dict[str, str] = {"MOCK_MODE": "true"}
         if payload.clear_api_key:
@@ -6322,17 +6690,15 @@ async def update_api_config(payload: ConfigUpdateRequest, request: Request) -> J
         logger.info("已切换至离线演示模式（保留既有 API 地址与密钥，clear_api_key=%s）", payload.clear_api_key)
         return JSONResponse(content=resp_body)
 
-    url_ok, url_msg = _validate_base_url(base_url)
+    url_ok, _url_status, url_msg = await _validate_outbound_url_runtime(
+        base_url,
+        request_port=req_port,
+        fail_closed_on_dns_error=False,
+    )
     if not url_ok:
         return JSONResponse(
             status_code=400,
             content={"error": "INVALID_BASE_URL", "message": url_msg},
-        )
-    eff_upd = _effective_origin_and_path(base_url)
-    if eff_upd is not None and _targets_own_loopback_port(eff_upd[1], eff_upd[2], request):
-        return JSONResponse(
-            status_code=400,
-            content={"error": "INVALID_BASE_URL", "message": "出于安全限制，不允许将 Base URL 指向当前服务自身端口。"},
         )
     if not payload.mock_mode and not model:
         return JSONResponse(
@@ -6414,66 +6780,24 @@ async def test_api_config(payload: ConfigTestRequest, request: Request) -> JSONR
     base_url = payload.base_url.strip() or saved_url
     model = payload.model.strip() or saved_model
 
-    url_ok, url_msg = _validate_base_url(base_url)
-    if not url_ok:
-        return JSONResponse(status_code=400, content={"ok": False, "message": url_msg})
+    url_ok_static, url_msg_static = _validate_base_url(base_url)
+    if not url_ok_static:
+        return JSONResponse(status_code=400, content={"ok": False, "message": url_msg_static})
     model_ok, model_msg = _validate_model_name(model)
     if not model_ok:
         return JSONResponse(status_code=400, content={"ok": False, "message": model_msg})
 
     # 防 SSRF：拒绝测试请求回连服务自身监听端口，并对非回环域名执行 DNS 解析后 IP 校验（fail-closed）
-    eff = _effective_origin_and_path(base_url)
-    if eff is None:
-        return JSONResponse(status_code=400, content={"ok": False, "message": "Base URL 格式无效。"})
-    _scheme, target_host, target_port, _norm_path = eff
-    if target_host in _LOOPBACK_HOSTS:
-        if _targets_own_loopback_port(target_host, target_port, request):
-            return JSONResponse(
-                status_code=400,
-                content={"ok": False, "message": "出于安全限制，不允许将测试地址指向当前服务自身端口。"},
-            )
-    else:
-        try:
-            ipaddress.ip_address(target_host)
-        except ValueError:
-            try:
-                addr_infos = await asyncio.wait_for(
-                    asyncio.to_thread(
-                        socket.getaddrinfo, target_host, target_port, 0, socket.SOCK_STREAM
-                    ),
-                    timeout=5.0,
-                )
-            except TimeoutError:
-                return JSONResponse(
-                    content={"ok": False, "latency_ms": 0, "message": "域名解析超时（>5s），请检查网络连接或代理设置。"}
-                )
-            except (socket.gaierror, OSError):
-                return JSONResponse(
-                    content={"ok": False, "latency_ms": 0, "message": "无法解析目标域名，请检查 Base URL 地址或网络连接。"}
-                )
-            if not addr_infos:
-                return JSONResponse(
-                    status_code=400,
-                    content={"ok": False, "latency_ms": 0, "message": "出于安全限制，目标域名未返回有效 IP 地址，已拒绝连接。"},
-                )
-            for info in addr_infos:
-                raw_ip = str(info[4][0]).split("%", 1)[0]
-                try:
-                    resolved_ip = ipaddress.ip_address(raw_ip)
-                except ValueError:
-                    return JSONResponse(
-                        status_code=400,
-                        content={"ok": False, "latency_ms": 0, "message": "出于安全限制，目标域名返回了无法解析的 IP 地址，已拒绝连接。"},
-                    )
-                if _is_blocked_ip(resolved_ip):
-                    is_fake_ip = any(emb in _FAKE_IP_BENCHMARK_NET for emb in _extract_embedded_ipv4(resolved_ip))
-                    msg = "出于安全限制，目标域名解析到了内网、回环、链路本地或保留 IP 地址，已拒绝连接。"
-                    if is_fake_ip:
-                        msg += "（检测到 198.18.0.0/15 网段：若本机开启了 Clash/Mihomo Fake-IP TUN 模式，请改用系统代理、关闭 Fake-IP 或将该域名加入 fake-ip-filter 后重试。）"
-                    return JSONResponse(
-                        status_code=400,
-                        content={"ok": False, "message": msg},
-                    )
+    req_port = request.url.port if request.url.port is not None else 80
+    url_ok, url_status, url_msg = await _validate_outbound_url_runtime(
+        base_url,
+        request_port=req_port,
+        fail_closed_on_dns_error=True,
+    )
+    if not url_ok:
+        if url_status == 400:
+            return JSONResponse(status_code=400, content={"ok": False, "message": url_msg})
+        return JSONResponse(content={"ok": False, "latency_ms": 0, "message": url_msg})
 
     keyless = _is_keyless_url(base_url)
     if payload.api_key is not None and payload.api_key.strip():

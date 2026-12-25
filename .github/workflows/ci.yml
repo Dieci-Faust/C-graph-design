@@ -35,8 +35,8 @@ jobs:
       - name: Check dependency consistency
         run: python -m pip check
 
-      - name: Syntax check core Python entrypoints
-        run: python -m py_compile launcher.py backend/main.py backend/syllabus.py backend/practice_cases.py backend/textbook_exercises.py
+      - name: Syntax check Python entrypoints and scripts
+        run: python -m py_compile launcher.py backend/main.py backend/syllabus.py backend/practice_cases.py backend/textbook_exercises.py scripts/verify_l2_gcc.py scripts/verify_browser_e2e.py assets/generate_icon.py
 
       - name: Run V0.5 offline contract & safety suite
         run: python scripts/verify_v05.py

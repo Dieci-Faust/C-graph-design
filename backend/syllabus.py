@@ -41,7 +41,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "name": "第3章 分支结构",
         "short_name": "分支结构",
         "allow": "第2章基础 + 多分支 if-else if、嵌套 if、char 字符与 getchar/putchar、逻辑运算、switch-case",
-        "forbid": "while/do-while 与复杂嵌套循环、数组、独立函数封装（默认单函数分支；仅显式引用 2.5 简单函数调用示例时除外）、指针、结构体、文件",
+        "forbid": "while/do-while 与复杂嵌套循环、数组、独立自定义函数封装（聚焦单函数 main 与标准库函数调用，第5章前不要拆分自定义函数）、指针、结构体、文件",
         "topics": [
             {
                 "id": "3.1",
@@ -65,7 +65,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "name": "第4章 循环结构",
         "short_name": "循环结构",
         "allow": "第2-3章 + while、do-while、break/continue、标志位、嵌套循环与综合迭代",
-        "forbid": "数组与字符串、自定义函数封装（第5章；默认单函数循环，仅显式引用 2.5 简单函数调用示例时除外）、指针、结构体、文件",
+        "forbid": "数组与字符串、独立自定义函数封装（聚焦单函数 main 与标准库函数调用，第5章前不要拆分自定义函数）、指针、结构体、文件",
         "topics": [
             {
                 "id": "4.1",
@@ -117,7 +117,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "code": "第6章",
         "name": "第6章 回顾数据类型和表达式",
         "short_name": "数据类型和表达式",
-        "allow": "第2-5章 + short/long/unsigned/float/double/char、格式控制、强制类型转换、++ / -- / ?: / 逗号表达式",
+        "allow": "第2-5章 + short/long/unsigned/float/double/char、格式控制、强制类型转换、++ / -- / ?: / 逗号表达式、位运算基础",
         "forbid": "数组与字符串（第7章）、指针、结构体、文件",
         "topics": [
             {
@@ -229,7 +229,7 @@ CHAPTER_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "name": "第10章 函数与程序结构",
         "short_name": "函数与程序结构",
         "allow": "第2-9章 + 模块化函数拆分、递归函数、#define 宏定义与编译预处理、多文件作用域概念",
-        "forbid": "二级指针与单向链表（第11章）、文件读写（第12章）",
+        "forbid": "指针数组、二级指针与单向链表（第11章）、文件读写（第12章）",
         "topics": [
             {
                 "id": "10.1",

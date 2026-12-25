@@ -38,7 +38,9 @@ except ImportError:  # pragma: no cover - 可选依赖
 REPO = Path(__file__).resolve().parent.parent
 os.chdir(REPO)
 sys.path.insert(0, str(REPO))
-from backend.main import APP_VERSION as EXPECTED_APP_VERSION  # noqa: E402
+from backend import main as app_module  # noqa: E402
+
+EXPECTED_APP_VERSION = app_module.APP_VERSION
 
 
 def _pick_free_port() -> int:
@@ -85,23 +87,31 @@ srv = subprocess.Popen(
 
 pw = None
 browser = None
-keep_tmp = False
+succeeded = False
+skipped_no_chromium = False
 
 try:
     deadline = time.time() + 40
     health = None
+    server_exited = False
     # 显式禁用代理：避免 HTTP_PROXY 环境变量把 127.0.0.1 健康检查转发到代理
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     while time.time() < deadline:
+        if srv.poll() is not None:
+            server_exited = True
+            break
         try:
             with opener.open(f"{BASE}/api/health", timeout=2) as resp:
                 health = json.loads(resp.read().decode("utf-8"))
                 break
         except Exception:
             time.sleep(0.4)
+    if server_exited:
+        check("server health OK (mock)", False, f"uvicorn exited early with code {srv.returncode}; log={log_path}")
+        sys.exit(1)
     check("server health OK (mock)", bool(health) and health.get("mock_mode") is True and health.get("version") == EXPECTED_APP_VERSION, f"version={health.get('version') if health else None} expected={EXPECTED_APP_VERSION} mock={health.get('mock_mode') if health else None}")
 
-    # 把 Playwright 自身的临时目录（profile / artifacts）也收拢到 TMP_DIR 之下，失败时随 TMP_DIR 一并清理
+    # 把 Playwright 自身的临时目录（profile / artifacts）也收拢到 TMP_DIR 之下，成功时随 TMP_DIR 一并清理
     pw_tmp = TMP_DIR / "pw_tmp"
     pw_tmp.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(pw_tmp)
@@ -109,11 +119,20 @@ try:
     os.environ["TEMP"] = str(pw_tmp)
     tempfile.tempdir = str(pw_tmp)
     pw = sync_playwright().start()
+    _missing_browser_markers = (
+        "executable doesn't exist",
+        "executables don't exist",
+        "browsertype.launch: executable",
+        "playwright install",
+    )
     try:
         browser = pw.chromium.launch(args=["--no-sandbox"])
-    except Exception as exc:  # 未执行 python -m playwright install chromium 等情况：按可选依赖跳过
-        print(f"[SKIP] 无法启动 Chromium（请先执行 python -m playwright install chromium）：{exc}", flush=True)
-        sys.exit(0)
+    except Exception as exc:
+        if any(marker in str(exc).lower() for marker in _missing_browser_markers):
+            print(f"[SKIP] 无法启动 Chromium（请先执行 python -m playwright install chromium）：{exc}", flush=True)
+            skipped_no_chromium = True
+            sys.exit(0)
+        raise
     context = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", accept_downloads=True)
     page = context.new_page()
 
@@ -138,7 +157,7 @@ try:
     page.on("pageerror", lambda e: page_errors.append(str(e)))
     page.on("requestfailed", lambda r: failed_reqs.append(f"{r.method} {r.url} :: {r.failure}"))
     page.on("response", lambda r: bad_responses.append(f"{r.status} {r.url}") if r.status >= 400 and "favicon" not in r.url else None)
-    page.on("request", lambda r: (all_requests.append(r.url), external_reqs.append(r.url) if not (r.url.startswith(BASE) or r.url.startswith("data:") or r.url.startswith("blob:")) else None))
+    page.on("request", lambda r: (all_requests.append(r.url), external_reqs.append(r.url) if not (r.url == BASE or r.url.startswith(BASE + "/") or r.url.startswith("data:") or r.url.startswith("blob:")) else None))
 
     page.goto(BASE + "/", wait_until="load", timeout=60000)
     wait_until(lambda: page.locator("#chapter-list button").count() >= 11 and page.locator("#chapter-topics-list > *").count() >= 1, timeout=25)
@@ -154,8 +173,9 @@ try:
     # --- Step 1/2: pick sample + submit ---
     page.locator("#sample-buttons button", has_text="偶数求和").first.click()
     problem_val = page.input_value("#problem-input")
-    check("sample fills problem input", "偶数" in problem_val and "500" not in problem_val, problem_val[:40])
-    stepper_after_input = page.locator("#stepper-step-2").get_attribute("class") or ""
+    check("sample fills problem input", "偶数" in problem_val and "累加" in problem_val and 10 <= len(problem_val.strip()) <= 500, f"len={len(problem_val)} {problem_val[:40]}")
+    stepper_after_input = page.locator("#stepper-step-2").get_attribute("data-status") or ""
+    check("stepper step 2 marked done after sample input", stepper_after_input == "done", f"data-status={stepper_after_input!r}")
     sample_practice = page.locator("#practice-samples button").count()
     check("practice sample menu loaded from API", sample_practice >= 3, f"practice_samples={sample_practice}")
 
@@ -166,12 +186,12 @@ try:
 
     result_text = page.locator("#state-result").inner_text()
     check("scaffold result rendered (mock)", "逐空思考" in result_text and "思考空" in result_text, f"len={len(result_text)}")
-    check("meta shows 3 blanks", "3" in page.locator("#meta-blanks").inner_text(), page.locator("#meta-blanks").inner_text())
+    check("meta shows 3 blanks", re.search(r"挖空\s*3\s*处", page.locator("#meta-blanks").inner_text()) is not None, page.locator("#meta-blanks").inner_text())
     check("mermaid SVG rendered (not degraded)", page.locator("#mermaid-render-box svg").count() == 1 and page.locator("#mermaid-degraded-banner").is_hidden(), f"svg={page.locator('#mermaid-render-box svg').count()} degraded_visible={page.locator('#mermaid-degraded-banner').is_visible()}")
     svg_box = page.locator("#mermaid-render-box svg").bounding_box()
     check("mermaid SVG has non-trivial size", bool(svg_box) and svg_box["width"] > 100 and svg_box["height"] > 100, str(svg_box))
     svg_html = page.locator("#mermaid-render-box svg").inner_html()
-    check("mermaid SVG contains blank-target controls and edge markers", "data-blank-target" in svg_html and ("marker" in svg_html or "path" in svg_html), f"blank_targets={svg_html.count('data-blank-target')}")
+    check("mermaid SVG contains blank-target controls and edge markers", "data-blank-target" in svg_html and re.search(r"<marker\b", svg_html, re.I) is not None and re.search(r"<path\b", svg_html, re.I) is not None, f"blank_targets={svg_html.count('data-blank-target')}")
 
     blank_inputs = page.locator("#skeleton-code-tbody .blank-inline-input")
     check("3 inline blank inputs rendered", blank_inputs.count() == 3, f"inputs={blank_inputs.count()}")
@@ -194,7 +214,7 @@ try:
     blank_inputs.nth(1).fill("i % 2 = 0")
     blank_inputs.nth(2).fill("sum = i")
     page.wait_for_timeout(150)
-    check("blank fill progress updates", "3" in page.locator("#blank-fill-progress").inner_text(), page.locator("#blank-fill-progress").inner_text())
+    check("blank fill progress updates", re.search(r"已填写\s*3\s*/\s*3\b", page.locator("#blank-fill-progress").inner_text()) is not None, page.locator("#blank-fill-progress").inner_text())
     page.locator("#check-blanks-btn").click()
     page.wait_for_selector("#check-feedback-panel:not(.hidden)", timeout=15000)
     page.wait_for_selector("#check-blanks-btn:not([disabled])", timeout=15000)
@@ -205,19 +225,42 @@ try:
     mistake_badge = page.locator("#mistake-book-count")
     check("mistake notebook badge shows 1 pending", mistake_badge.is_visible() and mistake_badge.inner_text().strip() == "1", f"text={mistake_badge.inner_text()!r} vis={mistake_badge.is_visible()}")
 
-    # --- correct answers -> all pass with real gcc ---
+    # --- correct answers -> all pass (conditionally verify L2 compiler badge) ---
     blank_inputs.nth(0).fill("i <= n")
     blank_inputs.nth(1).fill("i % 2 == 0")
     blank_inputs.nth(2).fill("sum += i")
     page.wait_for_timeout(150)
-    page.locator("#check-blanks-btn").click()
+    with page.expect_response(lambda r: r.url.endswith("/api/check") and r.request.method == "POST", timeout=15000) as chk_resp_info:
+        page.locator("#check-blanks-btn").click()
+    chk_resp = chk_resp_info.value
+    chk_body = chk_resp.json()
     page.locator("#check-overall-badge", has_text="全部核查通过").wait_for(timeout=15000)
     page.wait_for_selector("#check-blanks-btn:not([disabled])", timeout=15000)
     page.wait_for_timeout(300)
     badge_ok = page.locator("#check-overall-badge").inner_text()
     source_ok = page.locator("#check-source-badge").inner_text()
-    check("correct answers pass all checks", "全部核查通过" in badge_ok, f"badge={badge_ok!r}")
-    check("L2 real gcc reported in check source badge", "gcc" in source_ok.lower(), source_ok)
+    check("correct answers pass all checks", chk_resp.status == 200 and "全部核查通过" in badge_ok, f"http={chk_resp.status} badge={badge_ok!r}")
+    host_cname, host_cpath = app_module._find_safe_compiler()
+    if chk_body.get("compiler_checked"):
+        actual_cname = str(chk_body.get("compiler_name") or "").strip().lower()
+        check(
+            "L2 compiler reported in check source badge",
+            actual_cname in ("gcc", "clang") and actual_cname in source_ok.lower() and "语法体检" in source_ok,
+            f"compiler={actual_cname!r} badge={source_ok!r}",
+        )
+    elif host_cname and host_cpath:
+        check(
+            "L2 compiler unexpectedly skipped despite host compiler",
+            False,
+            f"host_compiler={host_cname!r} path={host_cpath!r} badge={source_ok!r}",
+        )
+    else:
+        print(f"[INFO] 当前主机未检测到安全 PATH 下的 gcc/clang，跳过 L2 编译器徽章强断言（badge={source_ok!r}）。", flush=True)
+        check(
+            "no compiler error suffix when L2 unavailable",
+            "error" not in source_ok.lower() and "语法体检" not in source_ok,
+            f"badge={source_ok!r}",
+        )
     check("mistake entry marked mastered (badge hidden)", not mistake_badge.is_visible(), f"vis={mistake_badge.is_visible()}")
 
     # --- transfer panel auto-loads after pass ---
@@ -317,11 +360,11 @@ try:
         print("CONSOLE WARNINGS:", json.dumps(console_warnings[:10], ensure_ascii=False), flush=True)
 
     failed = [r for r in results if not r[1]]
-    if failed:
-        keep_tmp = True
-    if not failed and ARGS.update_preview:
-        shutil.copyfile(PREVIEW_FULL, REPO / "docs" / "preview.png")
-        print(f"[INFO] 已用本次全页截图更新 docs/preview.png（{PREVIEW_FULL.stat().st_size} bytes）", flush=True)
+    if not failed:
+        succeeded = True
+        if ARGS.update_preview:
+            shutil.copyfile(PREVIEW_FULL, REPO / "docs" / "preview.png")
+            print(f"[INFO] 已用本次全页截图更新 docs/preview.png（{PREVIEW_FULL.stat().st_size} bytes）", flush=True)
     print(f"\n=== browser E2E: {len(results) - len(failed)}/{len(results)} passed ===", flush=True)
     sys.exit(1 if failed else 0)
 finally:
@@ -341,7 +384,7 @@ finally:
     except Exception:
         srv.kill()
     log_fh.close()
-    if keep_tmp:
-        print(f"[INFO] 临时目录保留用于排查：{TMP_DIR}", flush=True)
-    else:
+    if succeeded or skipped_no_chromium:
         shutil.rmtree(TMP_DIR, ignore_errors=True)
+    else:
+        print(f"[INFO] 临时目录保留用于排查：{TMP_DIR}", flush=True)

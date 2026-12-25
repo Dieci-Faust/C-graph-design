@@ -58,7 +58,7 @@ TEXTBOOK_EXERCISES: tuple[dict[str, Any], ...] = (
         "title": "高速公路超速处罚",
         "chapter": "第3章 分支结构",
         "topics": ["3.1", "3.2"],
-        "problem": "输入车辆实际车速和道路限速（均为正整数）。若超出限速不足 10% 输出 OK；超出达到或超过 10% 但不足 50% 罚款 200 元并输出超速百分比；达到或超过 50% 吊销驾驶证并输出超速百分比（四舍五入取整）。",
+        "problem": "输入车辆实际车速和道路限速（均为正整数）。若超出限速不足 10% 输出 OK；达到或超过限速 10% 但不足 50% 罚款 200 元并输出超速百分比；达到或超过 50% 吊销驾驶证并输出超速百分比（四舍五入取整）。",
         "shared_skill": "多分支 else-if 阶梯设计与阈值边界（< 与 >=）把控",
         "variation_point": "结合浮点比例计算与区间闭开边界的精确判定",
         "keywords": ("分支", "判断", "区间", "闰年", "阶梯", "超速"),
@@ -91,7 +91,7 @@ TEXTBOOK_EXERCISES: tuple[dict[str, Any], ...] = (
         "source_ref": "习题 4-2",
         "title": "求幂级数展开的部分和",
         "chapter": "第4章 循环结构",
-        "topics": ["4.1", "4.3"],
+        "topics": ["4.1"],
         "problem": "输入实数 x（0 <= x <= 5），利用级数 1 + x + x^2/2! + x^3/3! + ... 计算 e^x 的近似值，累加直到最后一项的绝对值小于 0.00001 为止，输出保留四位小数。",
         "shared_skill": "精度终止条件循环与逐项递推状态更新",
         "variation_point": "从格雷戈里交错级数迁移到指数级数，用前一项递推下一项避免阶乘溢出",
@@ -444,7 +444,7 @@ def pick_textbook_transfer_exercise(
     def _rank_key(ex: dict[str, Any]) -> tuple[Any, ...]:
         ex_topics = set(ex["topics"])
         kw_hits = sum(1 for kw in ex.get("keywords", ()) if _keyword_matches(kw, cur_low))
-        ex_tokens = _tokenize_chinese_and_words(ex["title"] + ex["problem"] + ex["shared_skill"])
+        ex_tokens = _tokenize_chinese_and_words(f"{ex['title']} {ex['problem']} {ex['shared_skill']}")
         overlap_count = kw_hits * 3 + len(cur_tokens & ex_tokens)
         if used_strict_subset:
             # 全部细则均已勾选：优先题干相关性更高，其次选细则更聚焦（更窄）的题

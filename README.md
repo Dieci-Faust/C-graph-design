@@ -29,11 +29,11 @@
 
 - **5 步学习闭环工作台**：`1 选定已学章节 → 2 输入题目思路 → 3 生成脚手架 → 4 在线填空核查 → 5 同构迁移练习`，顶部步骤条实时反馈进度。
 - **第 4 版教材细则裁剪**：完整覆盖《C语言程序设计（第4版）》第 2–12 章（11 大章）与章内细则多选（默认全选，可取消未学项），越界细则在 0-Token 层直接提示禁止。
-- **在线填空核查三道闸**：L1 本地格式预检 → L1.5 零 Token C99 高频陷阱扫描（条件误写 `=`、`scanf` 漏 `&`、整除截断、多余分号等）→ L2 可选本机 `gcc`/`clang -std=c99 -fsyntax-only` 只读语法体检（沙盒化头文件白名单、超时进程树强杀）→ L3 内置卡点规则 / AI 苏格拉底逐空反例核查。
+- **在线填空四级核查**：L1 本地格式预检 → L1.5 零 Token C99 高频陷阱扫描（条件误写 `=`、`scanf` 漏 `&`、整除截断、多余分号等）→ L2 可选本机 `gcc`/`clang -std=c99 -fsyntax-only` 只读语法体检（沙盒化头文件白名单、超时进程树强杀）→ L3 内置卡点规则 / AI 苏格拉底逐空反例核查。
 - **同构迁移双模式**：`课本习题 | AI 出题` 可控切换，内置 **33 道**覆盖 11 章的课本习题，支持「换一道」去重；免费公共通道默认优先推荐课本习题。
 - **错题本与复盘导出**：核查踩坑自动沉淀到本地错题本（筛选 / 删除 / 同构迁移 / 原题重练），一键导出 Markdown 学习复盘笔记。
 - **100% 离线零 CDN**：Tailwind CSS、Highlight.js 与 Mermaid 全部本地托管；Mermaid v11 渲染失败时自动降级为编号顺序指引。
-- **安全与稳定性加固**：回环 `Host`/`Origin` 一致校验、CSP 响应头、SSRF 防线、`skills/` 提示词热更新、`.env` 原子写入与脱敏回显、主备通道防断路；`verify_stability.py`（130 项）+ `verify_v05.py`（43 项）+ `benchmark_stability.py --mock` 全链路回归门禁纳入 CI 与发布流水线。
+- **安全与稳定性加固**：回环 `Host`/`Origin` 一致校验、CSP 响应头、SSRF 防线、`skills/` 提示词热更新、`.env` 原子写入与脱敏回显、主备通道防断路；`verify_stability.py`（131 项）+ `verify_v05.py`（43 项）+ `benchmark_stability.py --mock` 全链路回归门禁纳入 CI 与发布流水线。
 
 <details>
 <summary>v0.6.0 更新（工作台与离线导图）</summary>
@@ -114,7 +114,7 @@ C-graph-design/
 │   └── highlight.min.js        # 本地代码高亮（含 .LICENSE.txt）
 ├── scripts/
 │   ├── verify_v05.py           # 离线全链路契约与硬质量自检（43 项），--live / --textbook 提供真实模型回归
-│   ├── verify_stability.py     # 全链路稳定性、故障注入与安全回归门禁（130 项，Suites A–H）
+│   ├── verify_stability.py     # 全链路稳定性、故障注入与安全回归门禁（131 项，Suites A–H）
 │   ├── verify_l2_gcc.py        # 可选：POSIX 本机 gcc 的真实 L2 语法体检与超时进程组清理验证（21 项；Windows 自动跳过）
 │   ├── verify_browser_e2e.py   # 可选：Playwright 无头 Chromium 全流程 E2E 冒烟（37 项；需先安装 playwright）
 │   ├── benchmark_stability.py  # 多轮采样稳定性压测与 Prompt 防漂移对比（quick / textbook12 / full33）
@@ -220,7 +220,7 @@ python -m venv .venv
 # 1. 基础契约与 UI 自检（43 项，无需 API Key；CI 每次推送自动执行）
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_v05.py
 
-# 2. 全链路稳定性、故障注入与安全回归门禁（130 项，Suites A–H）
+# 2. 全链路稳定性、故障注入与安全回归门禁（131 项，Suites A–H）
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_stability.py
 
 # 3. 离线演练压测（零 Token，验证压测与报表链路）
@@ -253,7 +253,7 @@ MOCK_MODE=true python -m uvicorn backend.main:app --reload --host 127.0.0.1 --po
 # 1. 真实 gcc L2 语法体检 + 超时进程组清理（仅 POSIX；需本机 gcc / pgrep / pkill；Windows 自动 SKIP）
 python -X utf8 scripts/verify_l2_gcc.py
 
-# 2. 无头 Chromium 全流程 E2E（mock 模式；需先 pip install playwright && python -m playwright install chromium）
+# 2. 无头 Chromium 全流程 E2E（mock 模式；需先 pip install playwright && python -m playwright install chromium；安装 gcc/clang 时自动校验 L2 编译器徽标，未安装时优雅跳过该徽标断言）
 python -X utf8 scripts/verify_browser_e2e.py
 python -X utf8 scripts/verify_browser_e2e.py --update-preview   # 顺带用本次全页截图更新 docs/preview.png
 ```
@@ -274,7 +274,7 @@ python -X utf8 scripts/verify_browser_e2e.py --update-preview   # 顺带用本�
 | `GET /api/chapters` | 获取大一 C99 合法章节列表（11 大章 + 每章细则）与最大输入字数限制 |
 | `GET /api/practice-cases` | 获取内置常见卡点练习题库（确定性核查） |
 | `POST /api/scaffold` | 核心思维脚手架生成接口，返回严格 7 字段 JSON，并通过响应头 `X-Provider-Used` 透出实际命中通道 |
-| `POST /api/check` | 在线填空提交核查接口（L1 静态预检 + L1.5 C99 陷阱扫描 + L2 可选本机 `gcc -fsyntax-only` + L3 内置规则/AI 苏格拉底反例诊断） |
+| `POST /api/check` | 在线填空提交核查接口（L1 静态预检 + L1.5 C99 陷阱扫描 + L2 可选本机 `gcc`/`clang -fsyntax-only` + L3 内置规则/AI 苏格拉底反例诊断） |
 | `POST /api/transfer` | 延申学习法同构迁移出题接口，支持 `课本习题` / `AI 出题` 双模式可控切换（免费公共通道默认课本习题，其他模型默认 AI 出题） |
 | `POST /api/v2/syntax-check` | V2.0 预留扩展占位接口（当前返回 `501`，不执行编译命令） |
 
@@ -286,8 +286,8 @@ python -X utf8 scripts/verify_browser_e2e.py --update-preview   # 顺带用本�
 - **迭代计划**
   - [x] **V0.5 可行性原型**：全链路 7 字段契约、0-Token 拦截、主备双通道防断路、二次防泄密与离线 Mock 演示
   - [x] **M1 交互与启发式升级**：接入真实 DeepSeek、启发式 `[思考空X]` 导图卡片引擎、Linear 暗色工作台与中文字体排版精修
-  - [x] **V0.6 工作台与离线资源**：零 CDN 离线资源、L1.5 C99 陷阱扫描、错题本与 5 步学习闭环
-  - [x] **V0.7 在线核查与同构迁移**：细则裁剪 + 在线填空核查 + 双模式同构迁移（33 道课本习题）+ 安全加固 + 130 项稳定性门禁
+  - [x] **V0.6 工作台与离线导图**（`b8fd5c2`）：练习工作台、彩色导图与内置 Mermaid、逐空联动
+  - [x] **V0.7 闭环核查与安全加固**：零 CDN 离线资源、细则裁剪、5 步学习闭环、L1.5 C99 陷阱扫描、在线填空核查、双模式同构迁移（33 道课本习题）、错题本、安全加固 + 131 项稳定性门禁
   - [ ] **M1+ 题库回归**：扩充 15–20 道大一高频 C99 真题与越狱对抗测试集，迭代规则准确率
 
 ---

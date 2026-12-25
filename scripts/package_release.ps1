@@ -437,6 +437,10 @@ __EXE_HASH__  __EXE_NAME__
 ```
 '@
 
+if ($Version -ne "v0.7.0") {
+    Write-Warning "当前 RELEASE_NOTES.md 模板（`$NotesTemplate）仍为 v0.7.0 更新说明，请确认发布说明与目标版本 $Version 匹配。"
+}
+
 $Notes = $NotesTemplate.
     Replace("__VERSION__", $Version).
     Replace("__ZIP_NAME__", $ZipName).
@@ -445,6 +449,7 @@ $Notes = $NotesTemplate.
     Replace("__EXE_MB__", "$ExeMB").
     Replace("__ZIP_HASH__", $ZipHash).
     Replace("__EXE_HASH__", $ExeHash)
+$Notes = ($Notes -replace "\r\n|\r", "`n").TrimEnd("`n") + "`n"
 
 [System.IO.File]::WriteAllText((Join-Path $ReleaseDir "RELEASE_NOTES.md"), $Notes, $Utf8NoBom)
 

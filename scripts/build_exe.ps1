@@ -24,6 +24,9 @@ Write-Host "[1/3] 正在生成高辨识度多尺寸应用图标..." -ForegroundC
 & $Python -X utf8 (Join-Path $RootDir "assets\generate_icon.py")
 if ($LASTEXITCODE -ne 0) { throw "图标生成失败" }
 
+& $Python -X utf8 -c "import certifi, pathlib; p = pathlib.Path(certifi.where()); assert p.is_file(), f'certifi cacert.pem missing: {p}'; print(f'[PASS] certifi CA bundle ready: {p}')"
+if ($LASTEXITCODE -ne 0) { throw "缺少 certifi CA 证书包（cacert.pem），无法打包 HTTPS 依赖。" }
+
 Write-Host "[2/3] 正在使用 PyInstaller 打包原生 Windows .exe..." -ForegroundColor Cyan
 Push-Location $RootDir
 try {
