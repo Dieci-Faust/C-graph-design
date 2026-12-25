@@ -2222,6 +2222,398 @@ console.log(JSON.stringify(out));
         f"unsafe_inline_only={unsafe_inline_directives}, bad_nonce_rejected={bad_nonce_rejected}, injector_robust={injector_robust}",
     )
 
+    # H17: 编译器分支回归（假进程替身，不依赖真实编译器）：
+    #      模拟 macOS 上 /usr/bin/gcc 实为 Apple Clang（_find_safe_compiler 回退名 gcc、_probe_compiler_kind 探测为 clang），
+    #      断言分支依据的是探测结果而非回退名；clang 不得收到 GCC 专属参数（-fno-diagnostics-show-caret 等），
+    #      应带 -ferror-limit/-fno-caret-diagnostics/-Wno-error 对齐；gcc 分支保持原参数；
+    #      Popen 需带 text/UTF-8/LC_ALL=C 与进程组隔离；超时须调用进程树清理并返回 checked=False；
+    #      darwin 上探测回退把 gcc 映射为 clang；macOS Xcode/CommandLineTools 诊断路径被脱敏
+    class _FakeCompileProc:
+        def __init__(self, stderr_text: str = "", returncode: int = 0, timeout_exc: bool = False) -> None:
+            self._stderr_text = stderr_text
+            self._timeout_exc = timeout_exc
+            self.returncode = returncode
+            self.pid = 515151
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO()
+            self.stderr = io.StringIO()
+            self.seen_input: str | None = None
+            self.seen_timeout: Any = "unset"
+
+        def communicate(self, input: str | None = None, timeout: Any = None):  # noqa: A002
+            self.seen_input = input
+            self.seen_timeout = timeout
+            if self._timeout_exc:
+                raise subprocess.TimeoutExpired(cmd="clang", timeout=timeout)
+            return "", self._stderr_text
+
+        def poll(self):
+            return None if self._timeout_exc else self.returncode
+
+        def wait(self, timeout: Any = None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    h17_cmds: dict[str, list[str]] = {}
+    h17_kwargs: dict[str, dict[str, Any]] = {}
+    h17_results: dict[str, tuple[Any, ...]] = {}
+    h17_inputs: dict[str, str | None] = {}
+    h17_timeouts: dict[str, Any] = {}
+
+    def _make_h17_popen(captured_list: list[str], captured_kwargs: dict[str, Any], proc_obj: _FakeCompileProc):
+        def _fake_popen(cmd, **kwargs):
+            captured_list.extend(str(part) for part in cmd)
+            captured_kwargs.update(kwargs)
+            return proc_obj
+
+        return _fake_popen
+
+    for kind, fallback_name, fake_stderr, fake_rc in (
+        # macOS 典型场景：gcc 只是 Apple Clang 的别名 → fallback_name=gcc 但探测结果为 clang
+        ("clang", "gcc", "<stdin>:2:25: error: expected expression\n", 1),
+        ("gcc", "gcc", "", 0),
+    ):
+        fake_compile_proc = _FakeCompileProc(stderr_text=fake_stderr, returncode=fake_rc)
+        captured_cmd: list[str] = []
+        captured_kwargs: dict[str, Any] = {}
+
+        with patch.object(app_module, "_validate_code_for_compiler", return_value=(True, "")), patch.object(
+            app_module, "_find_safe_compiler", return_value=(fallback_name, f"/fake/h17/{fallback_name}")
+        ), patch.object(app_module, "_probe_compiler_kind", return_value=kind), patch.object(
+            app_module.subprocess, "Popen", _make_h17_popen(captured_cmd, captured_kwargs, fake_compile_proc)
+        ):
+            h17_results[kind] = app_module._run_local_c_syntax_check_impl("int main(void) { return 0; }")
+            h17_cmds[kind] = captured_cmd
+            h17_kwargs[kind] = captured_kwargs
+            h17_inputs[kind] = fake_compile_proc.seen_input
+            h17_timeouts[kind] = fake_compile_proc.seen_timeout
+    # 编译超时路径：communicate 抛 TimeoutExpired → 必须调用 _kill_process_tree 并返回未体检 (False, "", [], False)
+    h17_timeout_proc = _FakeCompileProc(timeout_exc=True)
+    h17_timeout_cmd: list[str] = []
+    h17_timeout_kwargs: dict[str, Any] = {}
+    with patch.object(app_module, "_validate_code_for_compiler", return_value=(True, "")), patch.object(
+        app_module, "_find_safe_compiler", return_value=("gcc", "/fake/h17/gcc")
+    ), patch.object(app_module, "_probe_compiler_kind", return_value="clang"), patch.object(
+        app_module.subprocess, "Popen", _make_h17_popen(h17_timeout_cmd, h17_timeout_kwargs, h17_timeout_proc)
+    ), patch.object(app_module, "_kill_process_tree") as h17_timeout_kill:
+        h17_timeout_res = app_module._run_local_c_syntax_check_impl("int main(void) { return 0; }")
+        h17_timeout_kills = h17_timeout_kill.call_count
+        h17_timeout_killed_proc = h17_timeout_kill.call_args.args[0] if h17_timeout_kill.called else None
+    h17_timeout_ok = (
+        h17_timeout_res == (False, "", [], False)
+        and h17_timeout_kills == 1
+        and h17_timeout_killed_proc is h17_timeout_proc
+        and isinstance(h17_timeout_proc.seen_timeout, (int, float))
+        and 0 < h17_timeout_proc.seen_timeout <= 30
+    )
+    h17_clang_cmd = h17_cmds.get("clang", [])
+    h17_gcc_cmd = h17_cmds.get("gcc", [])
+    h17_clang_cmd_ok = (
+        "-ferror-limit=5" in h17_clang_cmd
+        and "-fno-caret-diagnostics" in h17_clang_cmd
+        and "-Wno-error=implicit-function-declaration" in h17_clang_cmd
+        and "-Wno-error=int-conversion" in h17_clang_cmd
+        and "-fno-diagnostics-show-caret" not in h17_clang_cmd
+        and "-finput-charset=UTF-8" not in h17_clang_cmd
+        and "-fmax-errors=5" not in h17_clang_cmd
+        and bool(h17_clang_cmd)
+        and h17_clang_cmd[-1] == "-"
+    )
+    h17_gcc_cmd_ok = (
+        "-fmax-errors=5" in h17_gcc_cmd
+        and "-finput-charset=UTF-8" in h17_gcc_cmd
+        and "-fno-diagnostics-show-caret" in h17_gcc_cmd
+        and "-ferror-limit=5" not in h17_gcc_cmd
+        and "-fno-caret-diagnostics" not in h17_gcc_cmd
+        and bool(h17_gcc_cmd)
+        and h17_gcc_cmd[-1] == "-"
+    )
+    h17_isolation_ok = True
+    for _kind in ("clang", "gcc"):
+        _kw = h17_kwargs.get(_kind, {})
+        if not (
+            _kw.get("text") is True
+            and str(_kw.get("encoding") or "").lower().replace("_", "-") == "utf-8"
+            and isinstance(_kw.get("env"), dict)
+            and _kw["env"].get("LC_ALL") == "C"
+            and isinstance(h17_timeouts.get(_kind), (int, float))
+            and 0 < h17_timeouts[_kind] <= 30
+        ):
+            h17_isolation_ok = False
+        if os.name == "nt":
+            _cnw = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if (_kw.get("creationflags", 0) & _cnw) != _cnw:
+                h17_isolation_ok = False
+        elif _kw.get("start_new_session") is not True:
+            h17_isolation_ok = False
+    h17_clang_res = h17_results.get("clang", ())
+    h17_gcc_res = h17_results.get("gcc", ())
+    h17_clang_res_ok = (
+        len(h17_clang_res) == 4
+        and h17_clang_res[0] is True
+        and h17_clang_res[1] == "clang"
+        and h17_clang_res[3] is True
+        and any("error: expected expression" in d for d in h17_clang_res[2])
+    )
+    h17_gcc_res_ok = (
+        len(h17_gcc_res) == 4
+        and h17_gcc_res[0] is True
+        and h17_gcc_res[1] == "gcc"
+        and h17_gcc_res[3] is False
+        and not h17_gcc_res[2]
+    )
+    h17_input_ok = "int main" in (h17_inputs.get("clang") or "")
+    with patch.object(app_module.sys, "platform", "darwin"):
+        h17_darwin_gcc = app_module._probe_fallback_kind("gcc")
+        h17_darwin_other = app_module._probe_fallback_kind("fallback-from-hang")
+    with patch.object(app_module.sys, "platform", "linux"):
+        h17_linux_gcc = app_module._probe_fallback_kind("gcc")
+    h17_fallback_ok = h17_darwin_gcc == "clang" and h17_darwin_other == "fallback-from-hang" and h17_linux_gcc == "gcc"
+    h17_xcode_line = app_module._sanitize_compiler_diagnostic(
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/stdio.h:258:14: note: previous declaration is here"
+    )
+    h17_clt_line = app_module._sanitize_compiler_diagnostic(
+        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/stdio.h:1:1: error: boom"
+    )
+    h17_diag_ok = (
+        "Xcode.app" not in h17_xcode_line
+        and h17_xcode_line.startswith("<path>:258:14: note:")
+        and "CommandLineTools" not in h17_clt_line
+        and h17_clt_line.startswith("<path>:1:1: error: boom")
+    )
+    runner.check(
+        "H",
+        "H17",
+        "编译器分支回归：mac gcc→clang 场景按探测结果走 clang 参数且不发 GCC 专属参数；gcc 反之；进程组隔离/超时清理；darwin 回退 clang；Xcode/CLT 诊断路径脱敏",
+        h17_clang_cmd_ok
+        and h17_gcc_cmd_ok
+        and h17_clang_res_ok
+        and h17_gcc_res_ok
+        and h17_input_ok
+        and h17_isolation_ok
+        and h17_timeout_ok
+        and h17_fallback_ok
+        and h17_diag_ok,
+        f"clang_cmd={h17_clang_cmd_ok}, gcc_cmd={h17_gcc_cmd_ok}, clang_res={h17_clang_res_ok}, gcc_res={h17_gcc_res_ok}, "
+        f"isolation={h17_isolation_ok}, timeout={h17_timeout_ok}, fallback={h17_fallback_ok}, sanitize={h17_diag_ok}",
+    )
+
+    # H18: 启动器 launcher.py 回归：
+    #      POSIX 用 SO_REUSEADDR / Windows 用 SO_EXCLUSIVEADDRUSE；占用的端口被跳过且返回的监听 socket 真实占位；
+    #      回环健康检查在 HTTP_PROXY 干扰下仍直连且能区分 service；首次运行模式判定；真实拉起 launcher 子进程可服务
+    import socket as _socket
+    import threading
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import launcher as launcher_module
+
+    h18_sock = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    try:
+        launcher_module._apply_exclusive_bind_option(h18_sock)
+        if os.name == "nt":
+            if hasattr(_socket, "SO_EXCLUSIVEADDRUSE"):
+                h18_sock_opt_ok = h18_sock.getsockopt(_socket.SOL_SOCKET, _socket.SO_EXCLUSIVEADDRUSE) != 0
+            else:
+                h18_sock_opt_ok = True
+        else:
+            h18_sock_opt_ok = h18_sock.getsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR) != 0
+    finally:
+        h18_sock.close()
+
+    # 避开 65535：macOS/Windows 临时端口范围包含 65535，若占用端口恰为 65535 则 pick_port_socket 会因无可避让端口而抛 RuntimeError
+    h18_busy = None
+    h18_busy_port = 0
+    for _h18_attempt in range(8):
+        h18_candidate = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+        h18_candidate.bind(("127.0.0.1", 0))
+        h18_candidate.listen(1)
+        h18_candidate_port = h18_candidate.getsockname()[1]
+        if h18_candidate_port < 65535:
+            h18_busy = h18_candidate
+            h18_busy_port = h18_candidate_port
+            break
+        h18_candidate.close()
+    if h18_busy is None:
+        raise RuntimeError("H18 无法获取小于 65535 的本地临时端口")
+    h18_picked_sock = None
+    try:
+        h18_busy_flag = launcher_module.is_port_free(h18_busy_port) is False
+        h18_picked_port, h18_picked_sock = launcher_module.pick_port_socket(h18_busy_port)
+        h18_picked_range = h18_busy_port < h18_picked_port <= min(h18_busy_port + 20, 65535)
+        h18_taken_probe = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+        try:
+            h18_taken_probe.bind(("127.0.0.1", h18_picked_port))
+            h18_picked_taken = False
+        except OSError:
+            h18_picked_taken = True
+        finally:
+            h18_taken_probe.close()
+        h18_invalid_rejected = True
+        for h18_bad_port in (0, 65536):
+            try:
+                launcher_module.pick_port_socket(h18_bad_port)
+                h18_invalid_rejected = False
+            except ValueError:
+                pass
+    finally:
+        if h18_picked_sock is not None:
+            h18_picked_sock.close()
+        h18_busy.close()
+
+    class _LauncherHealthHandler(BaseHTTPRequestHandler):
+        service_name = "c-scaffold"
+
+        def do_GET(self):  # noqa: N802
+            payload = json.dumps({"service": self.service_name, "status": "ok"}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args: Any) -> None:
+            return
+
+    h18_httpd = ThreadingHTTPServer(("127.0.0.1", 0), _LauncherHealthHandler)
+    h18_http_port = h18_httpd.server_address[1]
+    h18_http_thread = threading.Thread(target=h18_httpd.serve_forever, daemon=True)
+    h18_http_thread.start()
+    try:
+        with patch.dict(
+            os.environ,
+            {
+                # 大小写代理变量同时注入并清空 no_proxy/NO_PROXY：确保默认 opener 会走死代理，只有显式 ProxyHandler({}) 直连才能通过
+                "HTTP_PROXY": "http://127.0.0.1:1",
+                "http_proxy": "http://127.0.0.1:1",
+                "ALL_PROXY": "http://127.0.0.1:1",
+                "all_proxy": "http://127.0.0.1:1",
+                "NO_PROXY": "",
+                "no_proxy": "",
+            },
+        ):
+            h18_health_true = launcher_module.is_c_scaffold_running(h18_http_port) is True
+        _LauncherHealthHandler.service_name = "other-service"
+        h18_health_false = launcher_module.is_c_scaffold_running(h18_http_port) is False
+    finally:
+        _LauncherHealthHandler.service_name = "c-scaffold"
+        h18_httpd.shutdown()
+        h18_httpd.server_close()
+    h18_health_closed = launcher_module.is_c_scaffold_running(h18_http_port) is False
+
+    h18_env_backup = {_k: os.environ.get(_k) for _k in ("MOCK_MODE",)}
+    try:
+        os.environ["MOCK_MODE"] = "false"
+        h18_friendly_explicit = launcher_module.ensure_friendly_first_run_mode() is False
+        os.environ.pop("MOCK_MODE", None)
+        with patch.object(launcher_module.app_module, "get_configured_providers", return_value=[]):
+            h18_friendly_auto = launcher_module.ensure_friendly_first_run_mode() is True
+            h18_friendly_auto_set = os.environ.get("MOCK_MODE") == "true"
+        os.environ.pop("MOCK_MODE", None)
+        with patch.object(launcher_module.app_module, "get_configured_providers", return_value=[object()]):
+            h18_friendly_provider = launcher_module.ensure_friendly_first_run_mode() is False
+            h18_friendly_provider_clean = "MOCK_MODE" not in os.environ
+    finally:
+        for _k, _v in h18_env_backup.items():
+            if _v is None:
+                os.environ.pop(_k, None)
+            else:
+                os.environ[_k] = _v
+    h18_friendly_ok = (
+        h18_friendly_explicit
+        and h18_friendly_auto
+        and h18_friendly_auto_set
+        and h18_friendly_provider
+        and h18_friendly_provider_clean
+    )
+
+    # 真实拉起 launcher.py 子进程（--port <free> --no-browser，MOCK_MODE=true），验证一键启动链路可用并能干净退出
+    h18_probe = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    h18_probe.bind(("127.0.0.1", 0))
+    h18_launch_port = h18_probe.getsockname()[1]
+    h18_probe.close()
+    h18_launch_env = dict(os.environ)
+    h18_launch_env["MOCK_MODE"] = "true"
+    h18_launch_env["PYTHONUTF8"] = "1"
+    for _k in list(h18_launch_env):
+        if _k.startswith(("PRIMARY_", "BACKUP_")):
+            h18_launch_env.pop(_k, None)
+    h18_launch_ok = False
+    h18_launch_detail = ""
+    h18_launch_output = ""
+    h18_proc = None
+    try:
+        h18_proc = subprocess.Popen(
+            [sys.executable, "-X", "utf8", str(ROOT_DIR / "launcher.py"), "--port", str(h18_launch_port), "--no-browser"],
+            cwd=str(ROOT_DIR),
+            env=h18_launch_env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        h18_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        h18_deadline = time.time() + 30
+        h18_health = None
+        while time.time() < h18_deadline:
+            if h18_proc.poll() is not None:
+                break
+            try:
+                with h18_opener.open(f"http://127.0.0.1:{h18_launch_port}/api/health", timeout=1.5) as _resp:
+                    h18_health = json.loads(_resp.read().decode("utf-8"))
+                break
+            except Exception:
+                time.sleep(0.25)
+        h18_launch_ok = (
+            bool(h18_health)
+            and h18_health.get("service") == "c-scaffold"
+            and h18_health.get("mock_mode") is True
+            and h18_health.get("skills_ready") is True
+            and h18_health.get("version") == app_module.APP_VERSION
+        )
+        h18_launch_detail = f"health={'ok' if h18_health else 'none'}, rc={h18_proc.poll()}"
+    except Exception as exc:  # noqa: BLE001
+        h18_launch_detail = f"exception={type(exc).__name__}: {exc}"
+    finally:
+        if h18_proc is not None:
+            try:
+                if h18_proc.poll() is None:
+                    h18_proc.terminate()
+                try:
+                    h18_proc.wait(timeout=8)
+                except Exception:
+                    h18_proc.kill()
+                    h18_proc.wait(timeout=5)
+            except Exception:
+                pass
+            try:
+                h18_comm_out, _ = h18_proc.communicate(timeout=5)
+                h18_launch_output = h18_comm_out or ""
+            except Exception:
+                pass
+    if not h18_launch_ok and h18_launch_output:
+        h18_launch_detail += f", out_tail={h18_launch_output[-400:]!r}"
+
+    h18_port_ok = (
+        h18_sock_opt_ok
+        and h18_busy_flag
+        and h18_picked_range
+        and h18_picked_taken
+        and h18_invalid_rejected
+    )
+    h18_health_ok = h18_health_true and h18_health_false and h18_health_closed
+    runner.check(
+        "H",
+        "H18",
+        "launcher 回归：端口选项/占用跳过/真实占位/非法端口拒绝、回环健康检查抗代理与 service 区分、首次运行模式、真实拉起可服务",
+        h18_port_ok and h18_health_ok and h18_friendly_ok and h18_launch_ok,
+        f"port={h18_port_ok}, health={h18_health_ok}, friendly={h18_friendly_ok}, launch={h18_launch_ok} ({h18_launch_detail})",
+    )
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="C语起手式全链路确定性回归与故障注入门禁")
