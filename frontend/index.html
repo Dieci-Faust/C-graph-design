@@ -3786,6 +3786,14 @@
       return expandEmptyHtmlTags(svgEl.outerHTML || new XMLSerializer().serializeToString(svgEl));
     }
 
+    // 严格 CSP（nonce）下：通过 innerHTML 重新插入的 SVG 不会带上原 style 元素的 nonce，
+    // 插入前把本次响应 nonce（由后端引导脚本写入 window.__cspNonce）写回每个 style 开始标签。
+    function withCspStyleNonce(svgMarkup) {
+      const nonce = (typeof window !== "undefined" && window.__cspNonce) || "";
+      if (!nonce || typeof svgMarkup !== "string") return svgMarkup;
+      return svgMarkup.replace(/<style(?=[\s>])/gi, `<style nonce="${nonce}"`);
+    }
+
     function namespaceSvgIds(svgEl, prefix) {
       if (!svgEl || !prefix) return;
       const idMap = new Map();
@@ -4300,7 +4308,7 @@
         }
         latestFlowMeta = { ...prepared, topDown };
         latestMermaidSvg = svgOutput;
-        el.mermaidRenderBox.innerHTML = svgOutput;
+        el.mermaidRenderBox.innerHTML = withCspStyleNonce(svgOutput);
         enhanceFlowchartSvg(el.mermaidRenderBox, latestFlowMeta);
 
         const svgEl = el.mermaidRenderBox.querySelector("svg");
@@ -4329,7 +4337,7 @@
       toggleSettingsPopover(false);
       const safeSvg = sanitizeSvgMarkup(latestMermaidSvg);
       if (!safeSvg) return;
-      el.modalCanvas.innerHTML = safeSvg;
+      el.modalCanvas.innerHTML = withCspStyleNonce(safeSvg);
       const svgEl = el.modalCanvas.querySelector("svg");
       namespaceSvgIds(svgEl, `modal${++modalSvgSeq}-`);
       pushModal(el.flowModal, () => closeFlowModal(), el.flowModalCloseBtn);

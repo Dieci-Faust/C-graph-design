@@ -12,6 +12,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import signal
 import socket
 import subprocess
@@ -31,7 +32,7 @@ import openai
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
@@ -6370,10 +6371,12 @@ def build_mock_response(chapter: str, problem: str) -> ScaffoldResponse:
 app = FastAPI(title="C语起手式（C-Scaffold）", version=APP_VERSION)
 
 
+# 兜底 HTML CSP（仅用于 / 以外可能出现的 text/html 响应；首页 / 使用 _build_index_csp(nonce) 的严格 nonce 版本）。
+# 兜底路径不接受内联脚本/样式，同样不再保留 'unsafe-inline'。
 _DEFAULT_HTML_CSP = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline'; "
-    "style-src 'self' 'unsafe-inline'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
     "img-src 'self' data: blob:; "
     "font-src 'self' data:; "
     "object-src 'none'; "
@@ -6381,7 +6384,87 @@ _DEFAULT_HTML_CSP = (
     "frame-ancestors 'none'; "
     "connect-src 'self'"
 )
-# 仅放宽 FastAPI 自动生成的 /docs 与 /redoc 调试页以加载 jsdelivr 静态资源，主页面 / 保持严格离线 CSP
+
+# 首页严格 CSP（v0.7.1 起）：script-src / style-src 不再允许 'unsafe-inline'，改为每次响应随机 nonce。
+# - 静态内联 <script>/<style> 由 _inject_csp_nonce 注入本次 nonce；
+# - tailwind.min.js（Play CDN 运行时）与 mermaid 会动态 document.createElement("style") 注入样式，
+#   由 <head> 中的引导脚本把同一个 nonce 盖到新建 <style> 元素上（仅对 style 标签生效）；
+# - 行内 style 属性（3 处静态 style=""、前端 setAttribute("style", 净化后样式) 与 mermaid 的 style 属性）
+#   由 style-src-attr 'unsafe-inline' 单独放行——样式属性不能执行脚本，但 <style> 元素必须带 nonce。
+_CSP_NONCE_BOOTSTRAP = (
+    '<script nonce="{nonce}">(function(){{'
+    'var n=document.currentScript&&document.currentScript.nonce;if(!n)return;'
+    'window.__cspNonce=n;'
+    'var ce=document.createElement.bind(document);'
+    'document.createElement=function(t,o){{var el=ce(t,o);'
+    'try{{if(String(t).toLowerCase()==="style")el.nonce=n;}}catch(e){{}}'
+    'return el;}};'
+    '}})();</script>'
+)
+_CSP_NONCE_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+_CSP_TAG_OPEN_RE = re.compile(r"<(script|style)\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>", re.IGNORECASE)
+_CSP_ATTR_NONCE_RE = re.compile(r"(?<![-\w])nonce\b", re.IGNORECASE)
+_CSP_SCRIPT_SRC_RE = re.compile(r"(?<![-\w])src\s*=", re.IGNORECASE)
+_CSP_HEAD_OPEN_RE = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
+
+
+def _build_index_csp(nonce: str) -> str:
+    """构造首页（/）的严格 CSP 响应头：nonce 由本函数与 _inject_csp_nonce 共享。"""
+    return (
+        "default-src 'self'; "
+        f"script-src 'self' 'nonce-{nonce}'; "
+        f"style-src 'self' 'nonce-{nonce}'; "
+        "style-src-attr 'unsafe-inline'; "
+        "img-src 'self' data: blob:; "
+        "font-src 'self' data:; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "frame-ancestors 'none'; "
+        "connect-src 'self'"
+    )
+
+
+def _inject_csp_nonce(html: str, nonce: str) -> str:
+    """给静态内联 <script>/<style> 开始标签注入本次响应 nonce（跳过外部脚本与已带 nonce 的标签），
+    并在 <head> 开始标签后插入动态样式 nonce 引导脚本。
+
+    按文档顺序逐段扫描：遇到 <script>/<style> 开始标签后直接跳到对应闭合标签，不扫描脚本正文，避免误伤字面量。
+    """
+    if not _CSP_NONCE_RE.fullmatch(nonce):
+        raise ValueError("invalid CSP nonce")
+    parts: list[str] = []
+    pos = 0
+    for m in _CSP_TAG_OPEN_RE.finditer(html):
+        if m.start() < pos:
+            continue
+        tag = m.group(1).lower()
+        attrs = m.group(2)
+        if tag == "script" and _CSP_SCRIPT_SRC_RE.search(attrs):
+            parts.append(html[pos : m.end()])
+            pos = m.end()
+            continue
+        if _CSP_ATTR_NONCE_RE.search(attrs):
+            parts.append(html[pos : m.end()])
+        else:
+            parts.append(html[pos : m.start()])
+            parts.append(f'<{m.group(1)}{attrs} nonce="{nonce}">')
+        close_m = re.compile(rf"</{tag}\s*>", re.IGNORECASE).search(html, m.end())
+        if close_m is None:
+            pos = m.end()
+        else:
+            parts.append(html[m.end() : close_m.end()])
+            pos = close_m.end()
+    parts.append(html[pos:])
+    patched = "".join(parts)
+    bootstrap = _CSP_NONCE_BOOTSTRAP.format(nonce=nonce)
+    head_m = _CSP_HEAD_OPEN_RE.search(patched)
+    if head_m is None:
+        return bootstrap + patched
+    return patched[: head_m.end()] + "\n  " + bootstrap + patched[head_m.end() :]
+
+
+# 仅放宽 FastAPI 自动生成的 /docs、/redoc 与 /docs/oauth2-redirect 调试页以加载 jsdelivr 静态资源，主页面 / 保持严格离线 CSP
+_DOCS_UI_PATHS = frozenset({"/docs", "/redoc", "/docs/oauth2-redirect"})
 _DOCS_HTML_CSP = (
     "default-src 'self'; "
     "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
@@ -6433,7 +6516,7 @@ async def enforce_loopback_host_and_origin(request: Request, call_next: Any) -> 
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     content_type = response.headers.get("content-type", "").lower()
-    if path in {"/docs", "/redoc"}:
+    if path in _DOCS_UI_PATHS:
         response.headers.setdefault("Content-Security-Policy", _DOCS_HTML_CSP)
         response.headers.setdefault("Referrer-Policy", "no-referrer")
     elif "text/html" in content_type:
@@ -6480,22 +6563,15 @@ async def global_exception_handler(_request: Request, exc: Exception) -> JSONRes
 async def serve_index() -> Any:
     frontend_index = resolve_resource("frontend", "index.html")
     if frontend_index.is_file():
-        return FileResponse(
-            frontend_index,
+        nonce = secrets.token_urlsafe(18)
+        html_text = frontend_index.read_text(encoding="utf-8")
+        return HTMLResponse(
+            content=_inject_csp_nonce(html_text, nonce),
             headers={
-                "Content-Security-Policy": (
-                    "default-src 'self'; "
-                    "script-src 'self' 'unsafe-inline'; "
-                    "style-src 'self' 'unsafe-inline'; "
-                    "img-src 'self' data: blob:; "
-                    "font-src 'self' data:; "
-                    "object-src 'none'; "
-                    "base-uri 'self'; "
-                    "frame-ancestors 'none'; "
-                    "connect-src 'self'"
-                ),
+                "Content-Security-Policy": _build_index_csp(nonce),
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
+                "Cache-Control": "no-store",
             },
         )
     return JSONResponse(

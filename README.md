@@ -33,7 +33,7 @@
 - **同构迁移双模式**：`课本习题 | AI 出题` 可控切换，内置 **38 道**覆盖 11 章全部 39 项细则的课本习题（topics 并集全覆盖），支持「换一道」去重；免费公共通道默认优先推荐课本习题。
 - **错题本与复盘导出**：核查踩坑自动沉淀到本地错题本（筛选 / 删除 / 同构迁移 / 原题重练），一键导出 Markdown 学习复盘笔记。
 - **100% 离线零 CDN**：Tailwind CSS、Highlight.js 与 Mermaid 全部本地托管；Mermaid v11 渲染失败时自动降级为编号顺序指引。
-- **安全与稳定性加固**：回环 `Host`/`Origin` 一致校验、CSP 响应头、SSRF 防线、`skills/` 提示词热更新、`.env` 原子写入与脱敏回显、主备通道防断路；`verify_stability.py`（132 项）+ `verify_v05.py`（43 项）+ `benchmark_stability.py --mock` 全链路回归门禁纳入 CI 与发布流水线。
+- **安全与稳定性加固**：回环 `Host`/`Origin` 一致校验、首页每次响应随机 nonce 的严格 CSP（`script-src`/`style-src` 不再使用 `'unsafe-inline'`；仅 `/docs` 调试页保留宽松策略）、SSRF 防线、`skills/` 提示词热更新、`.env` 原子写入与脱敏回显、主备通道防断路；`verify_stability.py`（133 项）+ `verify_v05.py`（43 项）+ `benchmark_stability.py --mock` 全链路回归门禁纳入 CI 与发布流水线。
 
 <details>
 <summary>v0.6.0 更新（工作台与离线导图）</summary>
@@ -83,7 +83,7 @@
 - **规则与代码解耦（热更新）**
   - 提示词 SOP、大纲白名单与 Few-shot 样例均以纯文本存放于 [`skills/`](./skills/)，后端每次请求实时读取；调优提示词**无需修改代码或重启服务**。
 - **本地优先的安全加固**
-  - 仅监听回环地址，校验 `Host`/`Origin` 拦截跨站 `/api/*` 请求，响应附带 CSP / `X-Content-Type-Options: nosniff` / `Referrer-Policy`；API 配置写入本机 `.env`（已 `.gitignore` 忽略），接口响应绝不下发明文密钥。
+  - 仅监听回环地址，校验 `Host`/`Origin` 拦截跨站 `/api/*` 请求；首页响应附带每次请求随机 nonce 的严格 CSP（`script-src`/`style-src` 不使用 `'unsafe-inline'`，静态内联脚本/样式与动态注入的样式元素均逐一绑定 nonce；仅行内 style 属性由 `style-src-attr` 单独放行）、`X-Content-Type-Options: nosniff` 与 `Referrer-Policy: no-referrer`；API 配置写入本机 `.env`（已 `.gitignore` 忽略），接口响应绝不下发明文密钥。
 - **暗色外观**
   - 可在设置面板切换顶部高光和毛玻璃效果。
 
@@ -114,7 +114,7 @@ C-graph-design/
 │   └── highlight.min.js        # 本地代码高亮（含 .LICENSE.txt）
 ├── scripts/
 │   ├── verify_v05.py           # 离线全链路契约与硬质量自检（43 项），--live / --textbook 提供真实模型回归
-│   ├── verify_stability.py     # 全链路稳定性、故障注入与安全回归门禁（132 项，Suites A–H）
+│   ├── verify_stability.py     # 全链路稳定性、故障注入与安全回归门禁（133 项，Suites A–H）
 │   ├── verify_l2_gcc.py        # 可选：POSIX 本机 gcc 的真实 L2 语法体检与超时进程组清理验证（21 项；Windows 自动跳过）
 │   ├── verify_browser_e2e.py   # 可选：Playwright 无头 Chromium 全流程 E2E 冒烟（37 项；需先安装 playwright）
 │   ├── benchmark_stability.py  # 多轮采样稳定性压测与 Prompt 防漂移对比（quick / textbook12 / full38；full33 为兼容别名）
@@ -220,7 +220,7 @@ python -m venv .venv
 # 1. 基础契约与 UI 自检（43 项，无需 API Key；CI 每次推送自动执行）
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_v05.py
 
-# 2. 全链路稳定性、故障注入与安全回归门禁（132 项，Suites A–H）
+# 2. 全链路稳定性、故障注入与安全回归门禁（133 项，Suites A–H）
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_stability.py
 
 # 3. 离线演练压测（零 Token，验证压测与报表链路）
@@ -287,7 +287,7 @@ python -X utf8 scripts/verify_browser_e2e.py --update-preview   # 顺带用本�
   - [x] **V0.5 可行性原型**：全链路 7 字段契约、0-Token 拦截、主备双通道防断路、二次防泄密与离线 Mock 演示
   - [x] **M1 交互与启发式升级**：接入真实 DeepSeek、启发式 `[思考空X]` 导图卡片引擎、Linear 暗色工作台与中文字体排版精修
   - [x] **V0.6 工作台与离线导图**（`b8fd5c2`）：练习工作台、彩色导图与内置 Mermaid、逐空联动
-  - [x] **V0.7 闭环核查与安全加固**：零 CDN 离线资源、细则裁剪、5 步学习闭环、L1.5 C99 陷阱扫描、在线填空核查、双模式同构迁移（38 道课本习题，39 项细则全覆盖）、错题本、安全加固 + 132 项稳定性门禁
+  - [x] **V0.7 闭环核查与安全加固**：零 CDN 离线资源、细则裁剪、5 步学习闭环、L1.5 C99 陷阱扫描、在线填空核查、双模式同构迁移（38 道课本习题，39 项细则全覆盖）、错题本、安全加固 + 133 项稳定性门禁
   - [ ] **M1+ 题库回归**：扩充 15–20 道大一高频 C99 真题与越狱对抗测试集，迭代规则准确率
 
 ---

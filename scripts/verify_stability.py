@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -2055,6 +2056,124 @@ console.log(JSON.stringify(out));
         f"unblocked={h15_unblocked}, cpp={bool(h15_cpp_ifndef)}/{bool(h15_cpp_paren_sys)}, "
         f"mm={h15_mm_click}/{h15_mm_style_url}, leak={h15_leak_caught}/{h15_leak_utf8_ok}/{h15_leak_range_ok}, "
         f"div={h15_div_sci_ok}/{h15_div_oct_caught}, ptr={h15_ptr_ok}, fe={h15_fe_ok} ({h15_fe_detail[:120]})",
+    )
+
+    # H16: 首页严格 nonce CSP（script-src / style-src 去 unsafe-inline，每次响应 nonce 随机且与内联脚本/样式逐一匹配）
+    r_csp1 = client.get("/")
+    csp1 = r_csp1.headers.get("content-security-policy", "")
+    r_csp2 = client.get("/")
+    csp2 = r_csp2.headers.get("content-security-policy", "")
+
+    def _csp_directives(csp: str) -> dict[str, str]:
+        directives: dict[str, str] = {}
+        for part in csp.split(";"):
+            part = part.strip()
+            if not part:
+                continue
+            name, _, value = part.partition(" ")
+            directives[name.lower()] = value.strip()
+        return directives
+
+    d1 = _csp_directives(csp1)
+    nonce1_m = re.search(r"'nonce-([A-Za-z0-9_-]{16,64})'", csp1)
+    nonce2_m = re.search(r"'nonce-([A-Za-z0-9_-]{16,64})'", csp2)
+    nonce1 = nonce1_m.group(1) if nonce1_m else ""
+    nonce2 = nonce2_m.group(1) if nonce2_m else ""
+
+    class _CspTagCollector(HTMLParser):
+        """用 HTMLParser 解析真实标签（脚本正文按 raw text 处理），避免正则误扫 JS 字符串。"""
+
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.scripts: list[dict[str, str]] = []
+            self.styles: list[dict[str, str]] = []
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            attr_map = {k.lower(): (v or "") for k, v in attrs}
+            if tag == "script":
+                self.scripts.append(attr_map)
+            elif tag == "style":
+                self.styles.append(attr_map)
+
+    tag_collector = _CspTagCollector()
+    tag_collector.feed(r_csp1.text)
+    inline_script_attrs = [a for a in tag_collector.scripts if "src" not in a]
+    external_script_attrs = [a for a in tag_collector.scripts if a.get("src", "").startswith("/assets/")]
+    style_tag_attrs = tag_collector.styles
+    expected_csp_names = {
+        "default-src",
+        "script-src",
+        "style-src",
+        "style-src-attr",
+        "img-src",
+        "font-src",
+        "object-src",
+        "base-uri",
+        "frame-ancestors",
+        "connect-src",
+    }
+    unsafe_inline_directives = sorted(k for k, v in d1.items() if "'unsafe-inline'" in v)
+    r_oauth = client.get("/docs/oauth2-redirect")
+    oauth_csp = r_oauth.headers.get("content-security-policy", "")
+    csp_nonce_ok = (
+        bool(nonce1)
+        and bool(nonce2)
+        and nonce1 != nonce2
+        and set(d1.keys()) == expected_csp_names  # 不允许多出 script-src-elem / script-src-attr 等附加指令变相放宽
+        and unsafe_inline_directives == ["style-src-attr"]  # 整份策略中唯一的 unsafe-inline 只授予行内 style 属性
+        and all("*" not in v for v in d1.values())  # 不允许通配符来源
+        and d1.get("default-src", "") == "'self'"
+        and f"'nonce-{nonce1}'" in d1.get("script-src", "")
+        and f"'nonce-{nonce1}'" in d1.get("style-src", "")
+        and "'self'" in d1.get("script-src", "")
+        and "'self'" in d1.get("style-src", "")
+        and d1.get("object-src", "") == "'none'"
+        and d1.get("base-uri", "") == "'self'"
+        and d1.get("frame-ancestors", "") == "'none'"
+        and len(inline_script_attrs) >= 3
+        and all(a.get("nonce") == nonce1 for a in inline_script_attrs)
+        and len(external_script_attrs) == 3
+        and all("nonce" not in a for a in external_script_attrs)
+        and len(style_tag_attrs) == 1
+        and all(a.get("nonce") == nonce1 for a in style_tag_attrs)
+        and (f'<script nonce="{nonce1}">(function()' in r_csp1.text)
+        and (f'<script nonce="{nonce2}">' in r_csp2.text)
+        and f"'nonce-{nonce2}'" in _csp_directives(csp2).get("script-src", "")
+        and r_csp1.headers.get("cache-control", "") == "no-store"
+        # FastAPI 调试页（含 oauth2-redirect 内联脚本）仍走 /docs 专用的宽松 CSP，不被兜底严格 CSP 误伤
+        and r_oauth.status_code == 200
+        and "'unsafe-inline'" in oauth_csp
+        and "cdn.jsdelivr.net" in oauth_csp
+    )
+    bad_nonce_rejected = False
+    try:
+        app_module._inject_csp_nonce("<html><head></head></html>", 'abc" onload="alert(1)')
+    except ValueError:
+        bad_nonce_rejected = True
+    # 注入器健壮性：脚本正文里的 "<script>" 字面量不得被篡改；带属性/大小写标签也要注入；缺 <head> 仍前置引导脚本
+    probe_html = (
+        '<html><HEAD><style type="text/css">body{}</style></head><body>'
+        '<script type="text/javascript">var s = "<script>alert(1)</script>";</script>'
+        '<script src="/assets/x.js"></script></body></html>'
+    )
+    probe_out = app_module._inject_csp_nonce(probe_html, nonce1)
+    first_script_open = probe_out.find('<script type="text/javascript" nonce=')
+    literal_at = probe_out.find('var s = "<script>alert(1)</script>";')
+    injector_robust = (
+        first_script_open != -1
+        and literal_at != -1
+        and probe_out.count(f'nonce="{nonce1}"') == 3  # 引导脚本 + <style ...> + 唯一内联 <script ...>
+        and '<script src="/assets/x.js">' in probe_out
+        and app_module._inject_csp_nonce("<body><script>1</script></body>", nonce1).startswith("<script nonce=")
+    )
+    runner.check(
+        "H",
+        "H16",
+        "严格 nonce CSP：首页 script-src/style-src 去 unsafe-inline，每次响应 nonce 随机且内联 <script>/<style> 逐一匹配",
+        csp_nonce_ok and bad_nonce_rejected and injector_robust,
+        f"nonce_len={len(nonce1)}, rotated={bool(nonce1 and nonce1 != nonce2)}, "
+        f"inline_scripts={len(inline_script_attrs)}, style_tags={len(style_tag_attrs)}, "
+        f"unsafe_inline_only={unsafe_inline_directives}, bad_nonce_rejected={bad_nonce_rejected}, injector_robust={injector_robust}",
     )
 
 
