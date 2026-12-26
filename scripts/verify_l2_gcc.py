@@ -164,8 +164,9 @@ fake_bin = Path(tempfile.mkdtemp(prefix="cs_fake_compiler_")).resolve()
 fake_gcc = fake_bin / "gcc"
 # 唯一的绝对路径 + 完整命令行匹配，避免探测或清理系统中无关的 sleep 进程。
 # 显式后台启动并 wait，避免 sh 对最后一条命令做 exec 优化而根本没创建子进程。
-test_sleep = fake_bin / "test-sleep"
-test_sleep.symlink_to(Path(SLEEP_BIN).resolve())
+# BusyBox 等多命令程序按 argv[0] 的文件名选择命令。用唯一目录隔离，保留 sleep 原名。
+test_sleep = fake_bin / "sleep"
+test_sleep.symlink_to(os.path.abspath(SLEEP_BIN))
 pid_file = fake_bin / "child.pid"
 fake_gcc.write_text(
     "#!/bin/sh\n"
@@ -190,6 +191,17 @@ def test_sleep_pids(*, cleanup: bool = False) -> list[str]:
 
 
 try:
+    # 先确认监测工具能看到活着的测试进程，避免把匹配失败当成成功清理。
+    with subprocess.Popen([str(test_sleep), "61"]) as sleeper:
+        try:
+            if str(sleeper.pid) not in test_sleep_pids() or sleeper.poll() is not None:
+                if os.environ.get("GITHUB_ACTIONS") == "true":
+                    print("::error title=GCC preflight::无法用 pgrep 识别本次测试的 sleep 子进程。")
+                raise RuntimeError("无法用 pgrep 识别本次测试的 sleep 子进程。")
+        finally:
+            if sleeper.poll() is None:
+                sleeper.kill()
+
     os.environ["PATH"] = str(fake_bin)
     m._COMPILER_KIND_CACHE.clear()
     t0 = time.monotonic()
