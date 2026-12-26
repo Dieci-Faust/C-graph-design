@@ -633,6 +633,17 @@
       #mermaid-viewport { height: 420px; }
     }
 
+    @media (max-width: 480px) {
+      .workbench-width { width: calc(100% - 16px); }
+      .workbench-topbar .workbench-width { gap: 8px; }
+      .workbench-topbar .workbench-width > div:first-child { gap: 8px; }
+      #app-brand-icon, #app-brand-fallback { width: 28px; height: 28px; }
+      .workbench-wordmark { font-size: 20px; }
+      .workbench-topbar .lin-btn { padding-inline: 8px; gap: 4px; font-size: 12px; }
+      #mistake-book-btn svg, #api-config-btn svg { display: none; }
+      #settings-btn { width: 26px; height: 26px; }
+    }
+
     /* ==================== 浮层与弹窗（仅在真实透底处保留毛玻璃） ==================== */
     .lin-popover {
       background: rgba(15, 16, 17, 0.88);
@@ -3633,7 +3644,7 @@
 
       let xmlDoc = null;
       try {
-        xmlDoc = new DOMParser().parseFromString(rawSvg, "image/svg+xml");
+        xmlDoc = new DOMParser().parseFromString(withCspStyleNonce(rawSvg), "image/svg+xml");
       } catch {
         return "";
       }
@@ -3739,9 +3750,12 @@
           }
           if (tag === "style") {
             const safeCss = sanitizeStyleBlock(child.textContent || "", svgScopeId);
+            const cspNonce = getValidCspNonce();
+            if (cspNonce) child.setAttribute("nonce", cspNonce);
             child.replaceChildren();
             if (safeCss) child.appendChild(xmlDoc.createTextNode(safeCss));
             sanitizeAttributes(child, false);
+            if (cspNonce && safeCss) child.setAttribute("nonce", cspNonce);
             continue;
           }
           sanitizeAttributes(child, false);
@@ -3786,12 +3800,26 @@
       return expandEmptyHtmlTags(svgEl.outerHTML || new XMLSerializer().serializeToString(svgEl));
     }
 
-    // 严格 CSP（nonce）下：通过 innerHTML 重新插入的 SVG 不会带上原 style 元素的 nonce，
-    // 插入前把本次响应 nonce（由后端引导脚本写入 window.__cspNonce）写回每个 style 开始标签。
-    function withCspStyleNonce(svgMarkup) {
+    // 严格 CSP（nonce）下：DOMParser 解析及 innerHTML 重新插入的 SVG 不会自动带上 nonce，
+    // 统一在解析与插入前把本次响应 nonce（由后端引导脚本写入 window.__cspNonce）写回每个 style 开始标签，并避免重复 nonce 属性。
+    function getValidCspNonce() {
       const nonce = (typeof window !== "undefined" && window.__cspNonce) || "";
+      return typeof nonce === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(nonce) ? nonce : "";
+    }
+
+    function withCspStyleNonce(svgMarkup) {
+      const nonce = getValidCspNonce();
       if (!nonce || typeof svgMarkup !== "string") return svgMarkup;
-      return svgMarkup.replace(/<style(?=[\s>])/gi, `<style nonce="${nonce}"`);
+      return svgMarkup.replace(/<style\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi, (full, attrs) => {
+        let body = attrs || "";
+        let selfClose = "";
+        if (/\/\s*$/.test(body)) {
+          body = body.replace(/\s*\/\s*$/, "");
+          selfClose = " /";
+        }
+        const stripped = body.replace(/(?:^|\s)nonce(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?(?=\s|$)/gi, "");
+        return `<style${stripped} nonce="${nonce}"${selfClose}>`;
+      });
     }
 
     function namespaceSvgIds(svgEl, prefix) {

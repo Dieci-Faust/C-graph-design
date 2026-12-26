@@ -19,15 +19,15 @@
 
 **[下载 Windows 免配置桌面版（Releases）→](https://github.com/Dieci-Faust/C-graph-design/releases/latest)** · [查看全部历史版本](https://github.com/Dieci-Faust/C-graph-design/releases)
 
-> 已发布的 v0.7.0 仅提供 **Windows x64** 预编译桌面包（`.exe` / 便携 `.zip`）；macOS / Linux 请按「方式二：源码运行」启动，或用 `scripts/build_unix.sh` 在本机构建单文件可执行程序（下一次 `v*` tag 起，Release 流水线会在 Ubuntu / macOS runner 上分别构建 `linux-x64` / `macos-arm64` 原生包）。
+> v0.7.1 通过 Release 流水线分别构建 **Windows x64**、**Linux x64**（glibc 2.35 基线）与 **macOS arm64**（未签名/公证）原生单文件包；也可按「方式二：源码运行」启动或自行构建。
 
 </div>
 
 ---
 
-## 更新说明（main 分支 · 含 v0.7.0 之后尚未发版的改动）
+## 更新说明（v0.7.1）
 
-> 已发布的 `v0.7.0`（tag `80d3c5c`）仍是前期版本（33 道课本习题、131 项门禁、CSP 仍带 `'unsafe-inline'`）；以下描述对应 `main` 分支当前状态，**尚未打新 tag 发版**。
+> 相比 `v0.7.0`（tag `80d3c5c`，33 道课本习题、131 项门禁），`v0.7.1` 补齐 39 项细则全覆盖课本习题、迁移首页严格 nonce CSP、修复 clang/Apple Clang L2 分支与 JSON 嵌套深度上限、修复 375px 窄屏顶栏重叠，并新增 `verify-macos` CI 与跨平台 Unix 打包流水线。
 
 - **5 步学习闭环工作台**：`1 选定已学章节 → 2 输入题目思路 → 3 生成脚手架 → 4 在线填空核查 → 5 同构迁移练习`，顶部步骤条实时反馈进度。
 - **第 4 版教材细则裁剪**：完整覆盖《C语言程序设计（第4版）》第 2–12 章（11 大章）与章内细则多选（默认全选，可取消未学项），越界细则在 0-Token 层直接提示禁止。
@@ -48,7 +48,7 @@
 </details>
 
 <details>
-<summary>点击查看 v0.7.0 界面预览（离线演示模式截图）</summary>
+<summary>点击查看界面预览（离线演示模式截图）</summary>
 
 ![C语起手式工作台（离线演示模式）](./docs/preview.png)
 
@@ -210,20 +210,20 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\scripts\build_exe.ps1
 # 或一键生成 Release 包（独立 .exe + 便携 ZIP + SHA256SUMS + 冒烟校验）
-.\scripts\package_release.ps1 -Version "v0.7.0"
+.\scripts\package_release.ps1 -Version "v0.7.1"
 ```
 
 **Linux / macOS（bash / zsh）**：使用同一份 `requirements-dev.txt` 依赖，一条命令完成 PyInstaller 单文件构建、隔离冒烟与 `tar.gz` 便携包：
 
 ```bash
 pip install -r requirements-dev.txt
-bash scripts/build_unix.sh --version "v0.7.0"
-# 产物：dist/C-Scaffold 与 dist/release-v0.7.0/C-Scaffold-v0.7.0-<linux-x64|macos-arm64>.tar.gz
+bash scripts/build_unix.sh --version "v0.7.1"
+# 产物：dist/C-Scaffold 与 dist/release-v0.7.1/C-Scaffold-v0.7.1-<linux-x64|macos-arm64>.tar.gz
 #      同目录另生成 SHA256SUMS-<platform>.txt / RELEASE_NOTES-<platform>.md
 # 可选参数：--skip-smoke（跳过冒烟）  --no-package（只构建单文件可执行程序）
 ```
 
-> Linux 产物以 glibc 2.35 为基线（Release 流水线在 `ubuntu-22.04` 上构建，可在 Ubuntu 22.04+ / Debian 12+ 运行）；macOS 产物未做 Apple 开发者签名与公证，首次运行可能被 Gatekeeper 拦截（对可执行文件执行 `xattr -dr com.apple.quarantine <可执行文件名>`，例如 `C-Scaffold-v0.7.0-macos-arm64` 或解压后的 `C-Scaffold`，或在 Finder 中右键 → 打开）。
+> Linux 产物以 glibc 2.35 为基线（Release 流水线在 `ubuntu-22.04` 上构建，可在 Ubuntu 22.04+ / Debian 12+ 运行）；macOS 产物未做 Apple 开发者签名与公证，首次运行可能被 Gatekeeper 拦截（对可执行文件执行 `xattr -dr com.apple.quarantine <可执行文件名>`，例如 `C-Scaffold-v0.7.1-macos-arm64` 或解压后的 `C-Scaffold`，或在 Finder 中右键 → 打开）。
 
 > 打包产物（`C语起手式.exe` / `dist/`）默认被 `.gitignore` 忽略，统一通过 [GitHub Releases](https://github.com/Dieci-Faust/C-graph-design/releases) 分发。推送到 `main` 分支会触发 CI（`verify` @ ubuntu-latest + `verify-macos` @ macos-latest），推送 `v*` tag 会触发 Release 流水线（`windows-latest` / `ubuntu-22.04` / `macos-latest`，各平台构建各自的原生包）。
 
@@ -305,7 +305,7 @@ python -X utf8 scripts/verify_browser_e2e.py --update-preview   # 顺带用本�
   - [x] **M1 交互与启发式升级**：接入真实 DeepSeek、启发式 `[思考空X]` 导图卡片引擎、Linear 暗色工作台与中文字体排版精修
   - [x] **V0.6 工作台与离线导图**（`b8fd5c2`）：练习工作台、彩色导图与内置 Mermaid、逐空联动
   - [x] **V0.7 闭环核查与安全加固（v0.7.0）**：零 CDN 离线资源、细则裁剪、5 步学习闭环、L1.5 C99 陷阱扫描、在线填空核查、双模式同构迁移（33 道课本习题）、错题本、安全加固 + 131 项稳定性门禁
-  - [x] **V0.7+ 未发版增量（main，v0.7.0 之后）**：课本习题 33→38 道（39 项细则 topics 并集全覆盖）、严格 nonce CSP（`script-src`/`style-src` 去 `'unsafe-inline'`）、clang 分支修复 + CI `verify-macos`、`build_unix.sh` + Release `build-unix`、H17/H18 回归（136 项门禁）
+  - [x] **V0.7.1 跨平台与严格 CSP（v0.7.1）**：课本习题 33→38 道（39 项细则 topics 并集全覆盖）、严格 nonce CSP（`script-src`/`style-src` 去 `'unsafe-inline'`，含 `createElementNS` 与 SVG 解析/重插绑定）、JSON 显式嵌套深度上限、clang 分支修复 + CI `verify-macos`、`build_unix.sh` + Release `build-unix`、375px 窄屏顶栏修复、H17/H18 回归（136 项门禁）
   - [ ] **M1+ 题库回归**：扩充 15–20 道大一高频 C99 真题与越狱对抗测试集，迭代规则准确率
 
 ---

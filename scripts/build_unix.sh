@@ -3,7 +3,7 @@
 # C语起手式（C-Scaffold）Linux / macOS 单文件可执行程序构建与打包脚本
 #
 # 用法：
-#   bash scripts/build_unix.sh [--version v0.7.0] [--skip-smoke] [--no-package]
+#   bash scripts/build_unix.sh [--version v0.7.1] [--skip-smoke] [--no-package]
 #
 # 产出（与 Windows 的 package_release.ps1 对齐）：
 #   dist/C-Scaffold                                            PyInstaller 单文件可执行程序
@@ -30,7 +30,7 @@ NO_PACKAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version)
-      [ $# -ge 2 ] || { echo "[ERROR] --version 需要一个值（如 v0.7.0）" >&2; exit 2; }
+      [ $# -ge 2 ] || { echo "[ERROR] --version 需要一个值（如 v0.7.1）" >&2; exit 2; }
       VERSION_ARG="$2"
       VERSION_SET=1
       shift 2
@@ -60,7 +60,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$VERSION_SET" -eq 1 ] && [ -z "$VERSION_ARG" ]; then
-  echo "[ERROR] --version 的值不能为空（示例：--version v0.7.0）" >&2
+  echo "[ERROR] --version 的值不能为空（示例：--version v0.7.1）" >&2
   exit 2
 fi
 
@@ -72,7 +72,7 @@ fi
 if [ "$VERSION_SET" -eq 1 ]; then
   REQ_VERSION="${VERSION_ARG#v}"
   if ! printf '%s' "$REQ_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-    echo "[ERROR] 版本号格式非法：$VERSION_ARG（示例：v0.7.0）" >&2
+    echo "[ERROR] 版本号格式非法：$VERSION_ARG（示例：v0.7.1）" >&2
     exit 1
   fi
   if [ "$REQ_VERSION" != "$APP_VERSION" ]; then
@@ -434,8 +434,8 @@ notes = f"""## C语起手式（C-Scaffold）{version}（{platform_tag}）
 ```
 """
 (release_dir / notes_name).write_text(notes, encoding="utf-8", newline="\n")
-if version != "v0.7.0":
-    print(f"[WARN] {notes_name} 模板仍为 v0.7.0 文案，请确认发布说明与 {version} 匹配", file=sys.stderr)
+if version != "v0.7.1":
+    print(f"[WARN] {notes_name} 模板仍为 v0.7.1 文案，请确认发布说明与 {version} 匹配", file=sys.stderr)
 print(f"[PASS] {sums_name} / {notes_name} 已生成：{release_dir}")
 PYNOTES
 

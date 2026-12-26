@@ -86,7 +86,7 @@ MAX_RAW_PROBLEM_LENGTH = 5000
 MAX_BLANK_SLOTS = 10
 MAX_FILLED_CODE_LENGTH = 24000
 MAX_DEFINE_DIRECTIVES = 50
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.7.1"
 MIN_BLANK_COUNT = 2
 SKILL_FILES = ("SKILL.md", "syllabus_rules.md", "examples.md")
 CHECK_TRANSFER_SKILL_FILES = ("check_and_transfer.md", "syllabus_rules.md")
@@ -6402,7 +6402,7 @@ _DEFAULT_HTML_CSP = (
 
 # 首页严格 CSP（v0.7.1 起）：script-src / style-src 不再允许 'unsafe-inline'，改为每次响应随机 nonce。
 # - 静态内联 <script>/<style> 由 _inject_csp_nonce 注入本次 nonce；
-# - tailwind.min.js（Play CDN 运行时）与 mermaid 会动态 document.createElement("style") 注入样式，
+# - tailwind.min.js（Play CDN 运行时）通过 document.createElement("style")，mermaid（d3）通过 document.createElementNS(SVG_NS, "style") 动态注入样式，
 #   由 <head> 中的引导脚本把同一个 nonce 盖到新建 <style> 元素上（仅对 style 标签生效）；
 # - 行内 style 属性（3 处静态 style=""、前端 setAttribute("style", 净化后样式) 与 mermaid 的 style 属性）
 #   由 style-src-attr 'unsafe-inline' 单独放行——样式属性不能执行脚本，但 <style> 元素必须带 nonce。
@@ -6414,6 +6414,11 @@ _CSP_NONCE_BOOTSTRAP = (
     'document.createElement=function(t,o){{var el=ce(t,o);'
     'try{{if(String(t).toLowerCase()==="style")el.nonce=n;}}catch(e){{}}'
     'return el;}};'
+    'var cens=document.createElementNS&&document.createElementNS.bind(document);'
+    'if(cens){{document.createElementNS=function(ns,t,o){{var el=cens(ns,t,o);'
+    'try{{if(String(t).toLowerCase()==="style"&&(ns==="http://www.w3.org/2000/svg"||ns==="http://www.w3.org/1999/xhtml")){{'
+    'el.setAttribute("nonce",n);if("nonce" in el)el.nonce=n;}}}}catch(e){{}}'
+    'return el;}};}}'
     '}})();</script>'
 )
 _CSP_NONCE_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")

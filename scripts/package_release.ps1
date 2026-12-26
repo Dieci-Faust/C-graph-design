@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # C语起手式（C-Scaffold）Release 一键构建与校验脚本
 # 用法（PowerShell）：
-#   .\scripts\package_release.ps1 -Version "v0.7.0"
+#   .\scripts\package_release.ps1 -Version "v0.7.1"
 # 产出（位于 dist\release-<Version>\）：
 #   1. C-Scaffold-<Version>-windows-x64.zip  (便携完整包：含 C语起手式.exe、skills/、.env.example、README、LICENSE)
 #   2. C-Scaffold-<Version>-windows-x64.exe  (单文件绿色版，纯 ASCII 文件名适配 GitHub Releases)
@@ -10,7 +10,7 @@
 # ============================================================================
 
 param(
-    [string]$Version = "v0.7.0",
+    [string]$Version = "v0.7.1",
     [switch]$SkipBuild
 )
 
@@ -422,10 +422,10 @@ $NotesTemplate = @'
 
 ### 本次更新
 
-- **100% 真离线零 CDN 工作台**：Tailwind CSS、Highlight.js 与 Mermaid 全部本地随应用托管，无外部 CDN 依赖；便携 ZIP 补齐 `skills/check_and_transfer.md` 与全部第三方许可文件。
-- **第 4 版教材细则裁剪与 5 步学习闭环**：完整覆盖《C语言程序设计（第4版）》第 2–12 章（11 大章）及章内细则多选，支持在线填空核查与「课本习题 | AI 出题」双模式同构迁移（38 道课本习题）。
-- **L1.5 零 Token C99 陷阱体检与错题复盘**：无需本机安装 `gcc` 即可拦截条件误写 `=`、多余分号、`scanf/fscanf/sscanf` 漏写 `&` 及浮点表达式整数相除；内置本地易错卡点错题本与一键导出复盘 `.md`。
-- **稳定性与打包加固**：修复逐文件 `skills/` 回退、`AsyncOpenAI` 连接池释放、`/api/check` 漏评与 `practice-rule` 误匹配、`gcc` 报错护栏及错题本空态迁移显示；全链路确定性回归与故障注入门禁纳入打包与 CI。
+- **100% 真离线零 CDN 工作台**：Tailwind CSS、Highlight.js 与 Mermaid 全部本地随应用托管，无外部 CDN 依赖；便携 ZIP 附带 `skills/check_and_transfer.md` 与全部第三方许可文件。
+- **第 4 版教材细则裁剪与 5 步学习闭环**：完整覆盖《C语言程序设计（第4版）》第 2–12 章（11 大章）及章内细则多选，支持在线填空核查与「课本习题 | AI 出题」双模式同构迁移（**38 道**课本习题，39 项细则 topics 并集全覆盖）。
+- **严格 nonce CSP 与安全加固**：首页 `script-src` / `style-src` 去 `'unsafe-inline'`，每次响应随机 nonce，补齐 `document.createElementNS` 与 SVG 解析/重插 nonce 绑定，JSON 解析增加跨平台显式嵌套深度上限；修复 375px 窄屏顶栏重叠。
+- **跨平台兼容性与门禁加固**：修复 clang / Apple Clang 分支误传 GCC 专属参数导致 L2 误报，CI 新增 `verify-macos` 真机门禁，新增 `scripts/build_unix.sh` 与 Release `build-unix`（`ubuntu-22.04` / `macos-latest`），回归门禁增至 **136 项**（新增 H16–H18）。
 
 打开「API 接入」后可测试模型连接、保存模型配置或启用离线演示。在线生成的可用性与额度取决于所选服务商。
 
@@ -437,8 +437,8 @@ __EXE_HASH__  __EXE_NAME__
 ```
 '@
 
-if ($Version -ne "v0.7.0") {
-    Write-Warning "当前 RELEASE_NOTES.md 模板（`$NotesTemplate）仍为 v0.7.0 更新说明，请确认发布说明与目标版本 $Version 匹配。"
+if ($Version -ne "v0.7.1") {
+    Write-Warning "当前 RELEASE_NOTES.md 模板（`$NotesTemplate）仍为 v0.7.1 更新说明，请确认发布说明与目标版本 $Version 匹配。"
 }
 
 $Notes = $NotesTemplate.

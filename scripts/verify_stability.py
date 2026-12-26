@@ -2183,6 +2183,8 @@ console.log(JSON.stringify(out));
         and len(style_tag_attrs) == 1
         and all(a.get("nonce") == nonce1 for a in style_tag_attrs)
         and (f'<script nonce="{nonce1}">(function()' in r_csp1.text)
+        and "document.createElementNS" in r_csp1.text
+        and "withCspStyleNonce(rawSvg)" in idx_src
         and (f'<script nonce="{nonce2}">' in r_csp2.text)
         and f"'nonce-{nonce2}'" in _csp_directives(csp2).get("script-src", "")
         and r_csp1.headers.get("cache-control", "") == "no-store"
