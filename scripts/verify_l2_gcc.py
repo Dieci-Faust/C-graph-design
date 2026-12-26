@@ -23,6 +23,8 @@ ARGS = ARG_PARSER.parse_args()
 
 
 def unavailable(message: str) -> None:
+    if ARGS.require_gcc and os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::error title=GCC preflight::{message}")
     print(("[FAIL] " if ARGS.require_gcc else "[SKIP] ") + message)
     sys.exit(1 if ARGS.require_gcc else 0)
 
@@ -49,10 +51,18 @@ results: list[tuple[str, bool, str]] = []
 
 def check(name: str, cond: bool, detail: str = "") -> None:
     results.append((name, bool(cond), detail))
+    if not cond and os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::error title=GCC regression::{name}")
     print(("PASS " if cond else "FAIL ") + name + (f" | {detail}" if detail else ""))
 
 
 # --- 1. compiler discovery -------------------------------------------------
+if ARGS.require_gcc:
+    # 专项测试显式选择 GCC。CI 镜像可能在系统 GCC 之前提供另一套 Clang。
+    # 只改变本测试进程的搜索顺序，仍通过应用自身的路径筛选和实际类型探测。
+    gcc = shutil.which("gcc")
+    if gcc and os.path.isabs(gcc):
+        os.environ["PATH"] = os.path.dirname(gcc) + os.pathsep + os.environ.get("PATH", "")
 name, path = m._find_safe_compiler()
 if name != "gcc" or not path:
     unavailable(f"未在安全 PATH 中找到 gcc（当前 name={name!r}）。")
