@@ -1,7 +1,7 @@
 """
 C语起手式（C-Scaffold）一键桌面启动器（.exe 入口）
 功能：
-  1. 智能防多开：若本机 8000 端口已有 C-Scaffold 运行，直接拉起浏览器窗口而不重复启进程；
+  1. 智能防多开：优先沿用该安装目录上次的监听端口，仅复用同版本的运行实例；
   2. 自动避让冲突端口（8000~8020）；
   3. 零配置即开即用：默认启用免 Key 的 Pollinations 公共免费通道；仅在显式配置了需 Key 通道却未提供 Key 时自动回退离线演示；
   4. 服务就绪后自动打开默认浏览器，中文控制台窗口常驻，关闭窗口即干净退出服务。
@@ -15,6 +15,7 @@ import json
 import os
 import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -45,10 +46,52 @@ def is_c_scaffold_running(port: int) -> bool:
         with _LOCAL_OPENER.open(url, timeout=0.5) as resp:
             if resp.status == 200:
                 data = json.loads(resp.read().decode("utf-8"))
-                return data.get("service") == "c-scaffold"
+                return (
+                    data.get("service") == "c-scaffold"
+                    and data.get("status") == "ok"
+                    and data.get("version") == app_module.APP_VERSION
+                    and data.get("installation_id") == app_module.INSTALLATION_ID
+                )
     except Exception:
         return False
     return False
+
+
+def _port_hint_path(preferred: int) -> Path:
+    """按用户、安装目录和启动参数隔离，仅保存端口号，不要求发行目录可写。"""
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        cache = Path(os.environ["LOCALAPPDATA"])
+    elif sys.platform == "darwin":
+        cache = Path.home() / "Library" / "Caches"
+    else:
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+    return cache / "C-Scaffold" / f"{app_module.INSTALLATION_ID}-{preferred}.port"
+
+
+def _read_port_hint(preferred: int) -> int:
+    try:
+        port = int(_port_hint_path(preferred).read_text(encoding="ascii"))
+        if preferred <= port <= min(preferred + 20, 65535):
+            return port
+    except (ValueError, OSError, RuntimeError):
+        pass
+    return preferred
+
+
+def _remember_port(preferred: int, port: int) -> None:
+    # 仅在实际端口发生变化时调用。并行启动不能读到截断的端口号。
+    try:
+        path = _port_hint_path(preferred)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+        try:
+            with tmp:
+                tmp.write(str(port).encode("ascii"))
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    except (OSError, RuntimeError):
+        print("无法记住本次端口。下次启动时请确认访问地址与本次相同。")
 
 
 def _configure_stdio_utf8() -> None:
@@ -90,11 +133,12 @@ def is_port_free(port: int) -> bool:
         sock.close()
 
 
-def pick_port_socket(preferred: int = DEFAULT_PORT) -> tuple[int, socket.socket]:
+def _select_port(preferred: int, first: int, *, reuse: bool, exact: bool = False) -> tuple[int, socket.socket | None]:
     if not (1 <= preferred <= 65535):
         raise ValueError(f"端口号超出有效范围（1-65535）：{preferred}")
-    end_port = min(preferred + 20, 65535)
-    for port in range(preferred, end_port + 1):
+    end_port = preferred if exact else min(preferred + 20, 65535)
+    candidates = [first] + [p for p in range(preferred, end_port + 1) if p != first]
+    for port in candidates:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             _apply_exclusive_bind_option(sock)
@@ -103,7 +147,17 @@ def pick_port_socket(preferred: int = DEFAULT_PORT) -> tuple[int, socket.socket]
             return port, sock
         except OSError:
             sock.close()
+            if reuse and is_c_scaffold_running(port):
+                return port, None
+    if exact:
+        raise RuntimeError(f"目标端口 {preferred} 正被占用，未更改上次记录的端口。")
     raise RuntimeError(f"未找到可用的本地端口（{preferred}-{end_port} 均被占用）。")
+
+
+def pick_port_socket(preferred: int = DEFAULT_PORT) -> tuple[int, socket.socket]:
+    port, sock = _select_port(preferred, preferred, reuse=False)
+    assert sock is not None
+    return port, sock
 
 
 def pick_port(preferred: int = DEFAULT_PORT) -> int:
@@ -113,16 +167,13 @@ def pick_port(preferred: int = DEFAULT_PORT) -> int:
 
 
 def wait_and_open_browser(url: str, stop_event: threading.Event) -> None:
-    health_url = f"{url}/api/health"
+    port = int(url.rsplit(":", 1)[1])
     deadline = time.time() + 12.0
     while time.time() < deadline and not stop_event.is_set():
         try:
-            with _LOCAL_OPENER.open(health_url, timeout=0.5) as resp:
-                if resp.status == 200:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    if data.get("service") == "c-scaffold":
-                        webbrowser.open(url)
-                        return
+            if is_c_scaffold_running(port):
+                webbrowser.open(url)
+                return
         except Exception:
             pass
         time.sleep(0.15)
@@ -180,6 +231,7 @@ def run() -> None:
     _configure_stdio_utf8()
     parser = argparse.ArgumentParser(description="C语起手式（C-Scaffold）一键启动器")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="首选本地监听端口（默认 8000）")
+    parser.add_argument("--reset-port", action="store_true", help="恢复首选端口并记住该地址，如被占用则停止")
     parser.add_argument("--no-browser", action="store_true", help="启动服务但不自动打开浏览器")
     args = parser.parse_args()
     if not (1 <= args.port <= 65535):
@@ -187,22 +239,34 @@ def run() -> None:
 
     set_console_title("C语起手式 (C-Scaffold) 运行中")
 
-    # 1. 若首选端口已有 C-Scaffold 运行，直接复用并打开页面，避免端口冲突
-    if is_c_scaffold_running(args.port):
-        url = f"http://{HOST}:{args.port}"
-        print(f"检测到「C语起手式」已在 {url} 运行，直接为您打开页面...")
+    # localStorage 按来源隔离。即使首选端口恢复空闲，也沿用上次避让后的端口。
+    previous = _read_port_hint(args.port)
+    if args.reset_port and previous != args.port and is_c_scaffold_running(previous):
+        parser.error(f"请先关闭在端口 {previous} 运行的本程序，再恢复首选端口。")
+    try:
+        port, sock = _select_port(
+            args.port, args.port if args.reset_port else previous, reuse=True, exact=args.reset_port
+        )
+    except RuntimeError as exc:
+        parser.error(str(exc))
+    url = f"http://{HOST}:{port}"
+    if port != previous:
+        _remember_port(args.port, port)
+        if args.reset_port:
+            print(f"已恢复首选地址 {url}。之前在端口 {previous} 保存的草稿和错题仍留在原端口。")
+        else:
+            print(f"原端口 {previous} 已被占用，本次使用 {url}。浏览器中的草稿和错题仍保留在原地址。")
+    if sock is None:
+        print(f"检测到「C语起手式」已在 {url} 运行，复用现有服务。")
         if not args.no_browser:
             webbrowser.open(url)
-        time.sleep(1.5)
+            time.sleep(1.5)
         return
 
-    # 2. 独占绑定空闲端口（消除探测与监听之间的 TOCTOU 竞争）& 首次零配置模式识别
-    port, sock = pick_port_socket(args.port)
     prev_listen_port = os.environ.get("C_SCAFFOLD_LISTEN_PORT")
     os.environ["C_SCAFFOLD_LISTEN_PORT"] = str(port)
     stop_event = threading.Event()
     try:
-        url = f"http://{HOST}:{port}"
         auto_mock = ensure_friendly_first_run_mode()
         print_banner(url, auto_mock)
 

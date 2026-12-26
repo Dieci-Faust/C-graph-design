@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
+
+from backend.topic_drills import build_topic_drills
 
 TEXTBOOK_EXERCISES: tuple[dict[str, Any], ...] = (
     # ---------- 第2章 用C语言编写程序 ----------
@@ -438,11 +441,26 @@ TEXTBOOK_EXERCISES: tuple[dict[str, Any], ...] = (
 )
 
 
-_DEDUP_STRIP_RE = re.compile(r"[\s，。、；：！？（）().,;:!?]+")
+# 基准评测仍以原 38 题为准，迁移另外包含明确标注出处的自编同步练习。
+TRANSFER_EXERCISES = TEXTBOOK_EXERCISES + build_topic_drills()
+
+_DEDUP_STRIP_RE = re.compile(r"[\s，。、；：！？]+")
 
 
 def _normalize_problem_text(text: str) -> str:
-    return _DEDUP_STRIP_RE.sub("", text).lower()
+    # 保留小数点、括号、阶乘和比较等算符，避免把 1.5 与 15、x!=0 与 x=0 合并。
+    return _DEDUP_STRIP_RE.sub("", text).rstrip(".?,;:").lower()
+
+
+_LOCAL_IDS = {_normalize_problem_text(ex["problem"]): ex["id"] for ex in TRANSFER_EXERCISES}
+
+
+def online_exercise_id(problem: str) -> str:
+    """跨模式换题时，相同题干使用同一个历史编号。"""
+    key = _normalize_problem_text(problem)
+    if key in _LOCAL_IDS:
+        return _LOCAL_IDS[key]
+    return "ai-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
 
 
 def _keyword_matches(kw: str, cur_low: str) -> bool:
@@ -471,53 +489,47 @@ def pick_textbook_transfer_exercise(
     current_problem: str = "",
     exclude_ids: list[str] | None = None,
 ) -> dict[str, Any]:
-    """按当前章节、已勾选细则与当前题干挑选一道同构的《C语言程序设计（第4版）》课本习题。"""
-    excluded = set(exclude_ids or [])
+    """在本章已勾选细则内选题，相关性相同时优先课本原题。"""
+    # 客户端按展示顺序维护最近记录，兼容旧版离线 AI 返回的带前缀 ID。
+    last_seen = {eid.removeprefix("mock-ai-"): pos for pos, eid in enumerate(exclude_ids or [])}
     normalized_cur = _normalize_problem_text(current_problem)
 
-    chapter_pool = [ex for ex in TEXTBOOK_EXERCISES if ex["chapter"] == chapter]
-    if not chapter_pool:
-        raise ValueError(f"未找到章节「{chapter}」对应的课本习题")
-
-    # 优先筛选：所需细则均已勾选，且不与当前题干（忽略空白与常见中英文标点）相同
-    non_dup_pool = [ex for ex in chapter_pool if _normalize_problem_text(ex["problem"]) != normalized_cur]
-    strict_eligible = [
-        ex for ex in non_dup_pool if set(ex["topics"]).issubset(selected_topic_ids)
+    eligible = [
+        ex for ex in TRANSFER_EXERCISES
+        if ex["chapter"] == chapter
+        and set(ex["topics"]).issubset(selected_topic_ids)
+        and _normalize_problem_text(ex["problem"]) != normalized_cur
     ]
-    used_strict_subset = bool(strict_eligible)
-    if strict_eligible:
-        eligible = strict_eligible
-    else:
-        eligible = non_dup_pool or chapter_pool
-
-    unseen = [ex for ex in eligible if ex["id"] not in excluded]
-    candidates = unseen if unseen else eligible
+    if not eligible:
+        raise ValueError("已勾选细则暂无其他练习，请手动调整细则或更换题目。")
 
     cur_low = current_problem.lower()
     cur_tokens = _tokenize_chinese_and_words(current_problem)
 
     def _rank_key(ex: dict[str, Any]) -> tuple[Any, ...]:
-        ex_topics = set(ex["topics"])
         kw_hits = sum(1 for kw in ex.get("keywords", ()) if _keyword_matches(kw, cur_low))
         ex_tokens = _tokenize_chinese_and_words(f"{ex['title']} {ex['problem']} {ex['shared_skill']}")
         overlap_count = kw_hits * 3 + len(cur_tokens & ex_tokens)
-        if used_strict_subset:
-            # 全部细则均已勾选：优先题干相关性更高，其次选细则更聚焦（更窄）的题
-            return (-overlap_count, len(ex["topics"]), ex["id"])
-        # 回退态：优先最少未勾选细则，其次最高已勾选细则重合与题干相关性，最后选更窄的题
-        missing_topic_count = len(ex_topics - selected_topic_ids)
-        topic_overlap = len(ex_topics & selected_topic_ids)
-        return (missing_topic_count, -topic_overlap, -overlap_count, len(ex["topics"]), ex["id"])
+        # 未见过的题排在最前。轮完后优先最早展示的一题，避免固定返回同一题。
+        return (last_seen.get(ex["id"], -1), -overlap_count, ex["id"].startswith("drill-"),
+                len(ex["topics"]), ex["id"])
 
-    best = min(candidates, key=_rank_key)
+    best = min(eligible, key=_rank_key)
+    is_drill = best["id"].startswith("drill-")
     return {
         "exercise_id": best["id"],
         "source_mode": "textbook",
-        "source_label": f"课本习题 · {best['source_ref']}",
+        "source_label": f"课本同步 · {best['source_ref']}" if is_drill else f"课本习题 · {best['source_ref']}",
         "title": best["title"],
         "chapter": best["chapter"],
         "topics": list(best["topics"]),
         "problem": best["problem"],
         "shared_skill": best["shared_skill"],
         "variation_point": best["variation_point"],
+        "model_advisory": (
+            "当前细则除原题外只有这一道练习，可选题目已全部展示。"
+            if len(eligible) == 1
+            else "符合当前细则的其他练习已全部展示，正在按顺序复习。"
+            if best["id"] in last_seen else ""
+        ),
     }

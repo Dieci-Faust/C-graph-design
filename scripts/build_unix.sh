@@ -3,7 +3,7 @@
 # C语起手式（C-Scaffold）Linux / macOS 单文件可执行程序构建与打包脚本
 #
 # 用法：
-#   bash scripts/build_unix.sh [--version v0.7.1] [--skip-smoke] [--no-package]
+#   bash scripts/build_unix.sh [--version v0.7.2] [--skip-smoke] [--no-package]
 #
 # 产出（与 Windows 的 package_release.ps1 对齐）：
 #   dist/C-Scaffold                                            PyInstaller 单文件可执行程序
@@ -30,7 +30,7 @@ NO_PACKAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version)
-      [ $# -ge 2 ] || { echo "[ERROR] --version 需要一个值（如 v0.7.1）" >&2; exit 2; }
+      [ $# -ge 2 ] || { echo "[ERROR] --version 需要一个值（如 v0.7.2）" >&2; exit 2; }
       VERSION_ARG="$2"
       VERSION_SET=1
       shift 2
@@ -60,7 +60,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$VERSION_SET" -eq 1 ] && [ -z "$VERSION_ARG" ]; then
-  echo "[ERROR] --version 的值不能为空（示例：--version v0.7.1）" >&2
+  echo "[ERROR] --version 的值不能为空（示例：--version v0.7.2）" >&2
   exit 2
 fi
 
@@ -72,7 +72,7 @@ fi
 if [ "$VERSION_SET" -eq 1 ]; then
   REQ_VERSION="${VERSION_ARG#v}"
   if ! printf '%s' "$REQ_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-    echo "[ERROR] 版本号格式非法：$VERSION_ARG（示例：v0.7.1）" >&2
+    echo "[ERROR] 版本号格式非法：$VERSION_ARG（示例：v0.7.2）" >&2
     exit 1
   fi
   if [ "$REQ_VERSION" != "$APP_VERSION" ]; then
@@ -166,8 +166,10 @@ run_smoke() {
   local work_dir="$2"
   local label="$3"
   "$PYTHON" -X utf8 - "$exe_path" "$work_dir" "$EXPECTED_VERSION" "$label" <<'PYSMOKE'
+import hashlib
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -196,6 +198,7 @@ proc = subprocess.Popen(
     stdin=subprocess.DEVNULL,
     stdout=log_fh,
     stderr=subprocess.STDOUT,
+    start_new_session=True,
 )
 base = f"http://127.0.0.1:{port}"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -237,7 +240,14 @@ try:
     check("server health OK (mock)", bool(health), f"port={port}")
     if not health:
         raise RuntimeError(f"服务未在 90s 内就绪（进程退出码={proc.poll()}）")
-    check("health service/version/mock/skills", health.get("service") == "c-scaffold" and health.get("version") == expected_version and health.get("mock_mode") is True and health.get("skills_ready") is True, f"version={health.get('version')} skills_ready={health.get('skills_ready')}")
+    installation = hashlib.sha256(os.fsencode(os.path.dirname(os.path.realpath(exe)))).hexdigest()[:24]
+    check("health service/version/mock/skills/installation", (
+        health.get("service") == "c-scaffold" and health.get("version") == expected_version
+        and health.get("mock_mode") is True and health.get("skills_ready") is True
+        and health.get("installation_id") == installation
+    ), f"version={health.get('version')} skills_ready={health.get('skills_ready')}")
+    if failures:
+        raise RuntimeError("健康检查与本次构建不符，停止接口测试")
 
     status, _hdrs, body = get("/api/chapters")
     chapters = json.loads(body.decode("utf-8"))
@@ -276,18 +286,28 @@ try:
 
     status, body = post_json("/api/scaffold", {"chapter": "第4章 循环结构", "problem": "输入 n，求 1 到 n 的偶数和。"})
     check("/api/scaffold mock contract works", status == 200 and body.get("rejected") is False and "[空" in body.get("skeleton_code", "") and len(body.get("blanks", [])) >= 2, f"blanks={len(body.get('blanks', []))}")
+    status, body = post_json("/api/check", {
+        "chapter": "第4章 循环结构", "problem": "输入 n，求 1 到 n 的偶数和。",
+        "skeleton_code": body["skeleton_code"],
+        "answers": {"1": "i <= n", "2": "i % 2 == 0", "3": "sum += i"},
+    })
+    check("/api/check accepts the sample", status == 200 and body.get("all_passed") is True)
+    status, body = post_json("/api/transfer", {
+        "chapter": "第10章 函数与程序结构", "selected_topics": ["10.3"], "mode": "textbook",
+    })
+    check("drill stays in 10.3", status == 200 and body.get("topics") == ["10.3"] and "自编" in body.get("source_label", ""))
 except Exception as exc:  # noqa: BLE001
     check("smoke flow completed without exception", False, f"{type(exc).__name__}: {exc}")
 finally:
     try:
-        proc.terminate()
+        os.killpg(proc.pid, signal.SIGTERM)
         try:
             proc.wait(timeout=8)
-        except Exception:
-            proc.kill()
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
             proc.wait(timeout=5)
-    except Exception:
-        pass
+    except ProcessLookupError:
+        proc.wait(timeout=5)
     log_fh.close()
 
 if failures:
@@ -368,6 +388,7 @@ fi
 "$PYTHON" -X utf8 - "$RELEASE_DIR" "$ARCHIVE_NAME" "$STANDALONE_NAME" "$VERSION" "$PLATFORM_TAG" <<'PYNOTES'
 import hashlib
 import pathlib
+import platform
 import sys
 
 release_dir = pathlib.Path(sys.argv[1])
@@ -394,14 +415,15 @@ archive_mb = round((release_dir / archive_name).stat().st_size / (1024 * 1024), 
 standalone_mb = round((release_dir / standalone_name).stat().st_size / (1024 * 1024), 1)
 
 if platform_tag.startswith("linux"):
+    libc = " ".join(platform.libc_ver()).strip() or "未知 libc"
     platform_note = (
-        "> 该可执行文件由 PyInstaller 在 Linux 上构建（glibc 2.35 基线），需 glibc >= 2.35（Ubuntu 22.04+ / Debian 12+ 等），"
-        "仅适用于 linux-" + platform_tag.split("-")[-1] + " 架构；其他平台请使用源码运行方式（见 README）。"
+        f"> 本包的构建环境为 {platform_tag}，使用 {libc}。建议在相同架构、相同或更新版本的运行库上使用。"
+        "其他平台可按 README 从源码运行。"
     )
 elif platform_tag.startswith("macos"):
     platform_note = (
         "> 该可执行文件由 PyInstaller 在 macOS 上构建，仅适用于 " + platform_tag + " 架构；未做 Apple 开发者签名与公证，"
-        "首次从浏览器下载后可能被 Gatekeeper 拦截：可执行 `xattr -dr com.apple.quarantine C-Scaffold`，或在 Finder 中右键 → 打开。"
+        "首次运行请核验来源与 SHA-256，并参考 macOS「隐私与安全性」中的系统提示。"
     )
 else:
     platform_note = "> 该可执行文件由 PyInstaller 在 " + platform_tag + " 平台构建，仅适用于对应操作系统与 CPU 架构。"
@@ -421,10 +443,11 @@ notes = f"""## C语起手式（C-Scaffold）{version}（{platform_tag}）
 
 ### 本次更新
 
-- **100% 真离线零 CDN 工作台**：Tailwind CSS、Highlight.js 与 Mermaid 全部本地随应用托管，无外部 CDN 依赖；便携包附带 `skills/check_and_transfer.md` 与全部第三方许可文件。
-- **第 4 版教材细则裁剪与 5 步学习闭环**：完整覆盖《C语言程序设计（第4版）》第 2–12 章（11 大章）及章内细则多选，支持在线填空核查与「课本习题 | AI 出题」双模式同构迁移（38 道课本习题，39 项细则全覆盖）。
-- **严格 nonce CSP 与安全加固**：首页 `script-src` / `style-src` 去 `'unsafe-inline'`，每次响应随机 nonce；L1.5 零 Token C99 陷阱体检 + 可选本机 `gcc`/`clang` L2 语法体检。
-- **稳定性与打包加固**：`package_release.ps1`（Windows）打包前运行 `verify_v05.py` + `verify_stability.py` 门禁；CI（Ubuntu + macOS）另行运行 `benchmark_stability.py --mock`；本脚本含隔离可执行文件与便携包双态冒烟。
+- 修改、清空答案或切换练习后，旧核查结果会失效。重新选章只影响下一题，错题本和复盘使用当前练习的提交记录。
+- 修复浮点计算和内置练习的部分等价写法误判。模型漏评、无法判断的答案和通用离线演示不计入错题本。
+- 迁移练习包括 38 道课本题和 55 道明确标注的自编同步题。39 项细则每项均有至少两道独立练习，按所选范围轮换。
+- 启动器优先复用本安装目录下的同版本实例并记住避让后的端口。窄屏顶栏与导图会随窗口宽度调整。
+- 页面资源、内置卡点练习和本地题库可离线使用。自定义题目的生成与语义核查需要可用模型，可在「API 接入」中配置。
 
 ### 文件校验（SHA-256）
 
@@ -434,15 +457,19 @@ notes = f"""## C语起手式（C-Scaffold）{version}（{platform_tag}）
 ```
 """
 (release_dir / notes_name).write_text(notes, encoding="utf-8", newline="\n")
-if version != "v0.7.1":
-    print(f"[WARN] {notes_name} 模板仍为 v0.7.1 文案，请确认发布说明与 {version} 匹配", file=sys.stderr)
+if version != "v0.7.2":
+    print(f"[WARN] {notes_name} 模板仍为 v0.7.2 文案，请确认发布说明与 {version} 匹配", file=sys.stderr)
 print(f"[PASS] {sums_name} / {notes_name} 已生成：{release_dir}")
 PYNOTES
 
 SIZE_MB="$("$PYTHON" -c "import os,sys; print(round(os.path.getsize(sys.argv[1])/1048576, 1))" "$STANDALONE_PATH")"
 echo ""
 echo "============================================================"
-echo "  Release $VERSION ($PLATFORM_TAG) 打包与冒烟验证全部完成！"
+if [ "$SKIP_SMOKE" -eq 1 ]; then
+  echo "  Release $VERSION ($PLATFORM_TAG) 打包完成，已跳过冒烟验证。"
+else
+  echo "  Release $VERSION ($PLATFORM_TAG) 打包与冒烟验证全部完成！"
+fi
 echo "  独立可执行文件：$STANDALONE_PATH（${SIZE_MB} MB）"
 echo "  便携完整包    ：$ARCHIVE_PATH"
 echo "  目录          ：$RELEASE_DIR"

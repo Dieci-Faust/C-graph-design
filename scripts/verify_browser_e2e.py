@@ -1,11 +1,11 @@
-"""可选：无头 Chromium（Playwright）对本地 mock 服务做全流程浏览器 E2E 冒烟。
+"""可选：使用 Playwright 对本地 mock 服务做多浏览器 E2E 验证。
 
 用法：
   pip install playwright && python -m playwright install chromium
-  python -X utf8 scripts/verify_browser_e2e.py [--update-preview]
+  python -X utf8 scripts/verify_browser_e2e.py [--browser chromium] [--require-browser] [--update-preview]
 
 说明：
-  - 不进入 CI 默认门禁；未安装 playwright 时打印 [SKIP] 并以退出码 0 结束；
+  - 本地缺少 Playwright 时默认跳过，CI 使用 --require-browser 强制执行；
   - 自动挑选空闲端口并在临时目录中写入日志/导出文件，不污染仓库；
   - --update-preview 会把本次通过后的全页截图写入 docs/preview.png（离线演示模式）。
 """
@@ -25,6 +25,8 @@ import urllib.request
 from pathlib import Path
 
 ARG_PARSER = argparse.ArgumentParser(description="C语起手式无头浏览器 E2E 冒烟（mock 模式）")
+ARG_PARSER.add_argument("--browser", choices=("chromium", "chrome", "msedge", "webkit", "firefox"), default="chromium")
+ARG_PARSER.add_argument("--require-browser", action="store_true", help="缺少浏览器或 Playwright 时以非零状态退出")
 ARG_PARSER.add_argument("--update-preview", action="store_true", help="把本次全页截图写入 docs/preview.png")
 ARG_PARSER.add_argument("--port", type=int, default=0, help="调试用端口（默认 0 = 自动挑选空闲端口）")
 ARGS = ARG_PARSER.parse_args()
@@ -32,6 +34,8 @@ ARGS = ARG_PARSER.parse_args()
 try:
     from playwright.sync_api import sync_playwright
 except ImportError:  # pragma: no cover - 可选依赖
+    if ARGS.require_browser:
+        raise
     print("[SKIP] 未安装 playwright（pip install playwright && python -m playwright install chromium），跳过浏览器 E2E。")
     sys.exit(0)
 
@@ -52,7 +56,6 @@ def _pick_free_port() -> int:
 PORT = ARGS.port or _pick_free_port()
 BASE = f"http://127.0.0.1:{PORT}"
 TMP_DIR = Path(tempfile.mkdtemp(prefix="cs_e2e_"))
-PREVIEW_OUT = TMP_DIR / "preview_viewport.png"
 PREVIEW_FULL = TMP_DIR / "e2e_full.png"
 
 results: list[tuple[str, bool, str]] = []
@@ -126,10 +129,14 @@ try:
         "playwright install",
     )
     try:
-        browser = pw.chromium.launch(args=["--no-sandbox"])
+        if ARGS.browser in {"chrome", "msedge"}:
+            browser = pw.chromium.launch(channel=ARGS.browser)
+        else:
+            browser = getattr(pw, ARGS.browser).launch()
+        print(f"[INFO] {ARGS.browser} {browser.version}", flush=True)
     except Exception as exc:
-        if any(marker in str(exc).lower() for marker in _missing_browser_markers):
-            print(f"[SKIP] 无法启动 Chromium（请先执行 python -m playwright install chromium）：{exc}", flush=True)
+        if not ARGS.require_browser and any(marker in str(exc).lower() for marker in _missing_browser_markers):
+            print(f"[SKIP] 无法启动 {ARGS.browser}，请先安装对应浏览器：{exc}", flush=True)
             skipped_no_chromium = True
             sys.exit(0)
         raise
@@ -225,15 +232,73 @@ try:
     mistake_badge = page.locator("#mistake-book-count")
     check("mistake notebook badge shows 1 pending", mistake_badge.is_visible() and mistake_badge.inner_text().strip() == "1", f"text={mistake_badge.inner_text()!r} vis={mistake_badge.is_visible()}")
 
+    # 在有错题角标时缩小视口，再恢复桌面。不能只测首次窄屏加载。
+    for width in (320, 375):
+        page.set_viewport_size({"width": width, "height": 812})
+        page.wait_for_timeout(350)
+        metrics = page.evaluate("""() => {
+          const box = sel => document.querySelector(sel).getBoundingClientRect();
+          return {
+            gap: box('#mistake-book-btn').left - box('h1').right,
+            svg: box('#mermaid-render-box svg').width,
+            viewport: box('#mermaid-viewport').width,
+            overflow: document.documentElement.scrollWidth - innerWidth
+          };
+        }""")
+        check(f"header and diagram fit after resize to {width}px",
+              metrics["gap"] >= 0 and 100 < metrics["svg"] <= metrics["viewport"] and metrics["overflow"] <= 0,
+              str(metrics))
+    page.set_viewport_size({"width": 1440, "height": 900})
+
+    # 先取回真正的响应，暂缓 JSON 交给页面。这样无需依赖定时器或网速，
+    # 还能复现请求已结束、取消网络请求也无法阻止回写的时序。
+    def fill_even() -> None:
+        for n, value in enumerate(("i <= n", "i % 2 == 0", "sum += i")):
+            blank_inputs.nth(n).fill(value)
+
+    fill_even()
+    check("editing invalidates previous feedback", page.locator("#check-feedback-panel").is_hidden())
+    page.evaluate("""() => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (args[0] === '/api/check') {
+          window.fetch = original;
+          const result = await response.json();
+          response.json = () => new Promise(resolve => {
+            window.releaseCheck = () => resolve(result);
+          });
+        }
+        return response;
+      };
+    }""")
+    page.locator("#check-blanks-btn").click()
+    if not wait_until(lambda: page.evaluate("typeof window.releaseCheck === 'function'")):
+        raise RuntimeError("未收到待释放的核查结果")
+    page.locator("#reset-blanks-btn").click()
+    page.evaluate("window.releaseCheck()")
+    page.wait_for_timeout(200)
+    check("late response ignored after reset",
+          all(blank_inputs.nth(i).input_value() == "" for i in range(3))
+          and page.locator("#check-feedback-panel").is_hidden() and mistake_badge.is_visible()
+          and page.locator("#transfer-content").is_hidden() and page.locator("#check-blanks-btn").is_enabled())
+    with page.expect_download() as cleared_info:
+        page.locator("#export-review-btn").click()
+    cleared_text = Path(cleared_info.value.path()).read_text(encoding="utf-8")
+    check("cleared export contains no previous grade", "总体结论" not in cleared_text and "______" in cleared_text)
+    page.locator('#chapter-topics-list [data-topic-id="4.1"]').click()
+    context_hint = page.locator("#practice-context")
+    check("edited draft identifies the active problem and original topics",
+          context_hint.is_visible() and problem_val in context_hint.inner_text() and "4.1" in context_hint.inner_text())
+
     # --- correct answers -> all pass (conditionally verify L2 compiler badge) ---
-    blank_inputs.nth(0).fill("i <= n")
-    blank_inputs.nth(1).fill("i % 2 == 0")
-    blank_inputs.nth(2).fill("sum += i")
+    fill_even()
     page.wait_for_timeout(150)
     with page.expect_response(lambda r: r.url.endswith("/api/check") and r.request.method == "POST", timeout=15000) as chk_resp_info:
         page.locator("#check-blanks-btn").click()
     chk_resp = chk_resp_info.value
     chk_body = chk_resp.json()
+    check("check uses original topics after editing draft", "4.1" in chk_resp.request.post_data_json["selected_topics"])
     page.locator("#check-overall-badge", has_text="全部核查通过").wait_for(timeout=15000)
     page.wait_for_selector("#check-blanks-btn:not([disabled])", timeout=15000)
     page.wait_for_timeout(300)
@@ -247,6 +312,12 @@ try:
             "L2 compiler reported in check source badge",
             actual_cname in ("gcc", "clang") and actual_cname in source_ok.lower() and "语法体检" in source_ok,
             f"compiler={actual_cname!r} badge={source_ok!r}",
+        )
+    elif host_cname and host_cpath and "跳过语法体检" in chk_body.get("model_advisory", ""):
+        check(
+            "missing toolchain explained without a compiler success badge",
+            "跳过语法体检" in page.locator("#check-advisory-box").inner_text() and "语法体检" not in source_ok,
+            f"badge={source_ok!r}",
         )
     elif host_cname and host_cpath:
         check(
@@ -268,7 +339,9 @@ try:
     title1 = page.locator("#transfer-title").inner_text()
     src_badge1 = page.locator("#transfer-source-badge").inner_text()
     check("transfer auto-loads after pass (textbook default in mock)", bool(title1.strip()) and "课本" in src_badge1, f"title={title1!r} badge={src_badge1!r}")
-    page.locator("#transfer-refresh-btn").click()
+    with page.expect_request("**/api/transfer") as transfer_request:
+        page.locator("#transfer-refresh-btn").click()
+    check("transfer uses original topics", "4.1" in transfer_request.value.post_data_json["selected_topics"])
     wait_until(lambda: page.locator("#transfer-title").inner_text().strip() not in ("", title1.strip()), timeout=15)
     title2 = page.locator("#transfer-title").inner_text()
     check("transfer 换一道 gives different exercise", title2 != title1 and bool(title2.strip()), f"{title1!r} -> {title2!r}")
@@ -296,6 +369,7 @@ try:
     dl_path = TMP_DIR / "export_review.md"
     dl.save_as(str(dl_path))
     md_text = dl_path.read_text(encoding="utf-8")
+    check("review preserves original topic snapshot", any("4.1" in line and "细则" in line for line in md_text.splitlines()))
     check("export review downloads .md", dl.suggested_filename.endswith(".md"), dl.suggested_filename)
     check("exported markdown has expected sections", all(k in md_text for k in ("C语起手式学习复盘笔记", "题目与中文思路", "核心变量规划", "启发式逻辑导图", "我的 C99 补全代码", "在线核查诊断", "逐空思考锦囊", "sum += i")), f"len={len(md_text)}")
 
@@ -315,18 +389,35 @@ try:
     page.wait_for_timeout(300)
     check("mistake book modal closes", page.locator("#mistake-book-modal").is_hidden(), "")
 
-    # --- screenshot for docs/preview.png (viewport top, after success + transfer) ---
-    page.evaluate("window.scrollTo(0, 0)")
-    page.wait_for_timeout(400)
-    page.screenshot(path=str(PREVIEW_OUT), full_page=False)
-    page.screenshot(path=str(PREVIEW_FULL), full_page=True)
-
     # --- apply transfer -> new scaffold submission ---
     def norm_ws(t: str) -> str:
         return re.sub(r"\s+", " ", t or "").strip()
 
+    def saved_input() -> dict:
+        draft = page.evaluate("JSON.parse(localStorage.getItem('c_scaffold_draft'))")
+        return {"chapter": draft["chapter"], "problem": draft["problem"],
+                "selected_topics": draft["topicsByChapter"][draft["chapter"]]}
+
+    def fail_next_response(endpoint: str) -> None:
+        # 在页面收到成功响应后模拟一次服务不可用，不屏蔽任何实际的 HTTP 或控制台报错。
+        page.evaluate("""endpoint => {
+          const original = window.fetch;
+          window.fetch = async (...args) => {
+            if (args[0] !== endpoint) return original(...args);
+            window.fetch = original;
+            const response = await original(...args);
+            if (!response.ok) return response;
+            return new Response(JSON.stringify({message: '模拟服务暂时不可用'}), {status: 503});
+          };
+        }""", endpoint)
+
     transfer_problem_text = page.locator("#transfer-problem").inner_text()
-    page.locator("#transfer-apply-btn").click()
+    with page.expect_request("**/api/scaffold") as applied:
+        page.locator("#transfer-apply-btn").click()
+    check("transfer restores original topics in request, editor and draft",
+          applied.value.post_data_json == saved_input()
+          and "4.1" in applied.value.post_data_json["selected_topics"]
+          and page.locator('[data-topic-id="4.1"]').get_attribute("aria-checked") == "true")
     page.wait_for_timeout(300)
     wait_until(lambda: norm_ws(page.input_value("#problem-input")) == norm_ws(transfer_problem_text) and page.locator("#state-result:not(.hidden)").count() == 1 and page.locator("#skeleton-code-tbody .blank-inline-input").count() == 3 and page.locator("#mermaid-render-box svg").count() == 1, timeout=30)
     page.wait_for_timeout(500)
@@ -340,15 +431,80 @@ try:
     page.wait_for_timeout(200)
     page.locator("#mistake-book-list .mistake-transfer-btn").first.click()
     page.wait_for_selector("#state-result.transfer-only-mode", timeout=15000)
-    page.wait_for_timeout(800)
+    page.locator("#transfer-content").wait_for(timeout=15000)
     banner_visible = page.locator("#transfer-only-banner").is_visible()
     transfer_content_visible = page.locator("#transfer-content").is_visible()
     check("mistake-book 同构迁移 enters transfer-only-mode with banner + transfer card", banner_visible and transfer_content_visible, f"banner={banner_visible} transfer_visible={transfer_content_visible}")
 
-    page.locator("#transfer-only-scaffold-btn").click()
+    fail_next_response("/api/transfer")
+    page.locator("#transfer-refresh-btn").click()
+    page.locator("#transfer-error").wait_for(timeout=15000)
+    check("failed refresh clears transfer card, source and loading state",
+          page.locator("#transfer-source-badge").is_hidden() and page.locator("#transfer-content").is_hidden()
+          and page.locator("#transfer-apply-btn").is_disabled() and page.locator("#transfer-loading").is_hidden()
+          and page.locator("#stepper-step-5").get_attribute("data-status") == "error")
+    page.locator("#transfer-refresh-btn").click()
+    page.locator("#transfer-content").wait_for(timeout=15000)
+    check("transfer recovers after retry", page.locator("#transfer-source-badge").is_visible()
+          and page.locator("#transfer-error").is_hidden()
+          and page.locator("#stepper-step-5").get_attribute("data-status") == "done")
+
+    original_input = saved_input()
+    page.locator('[data-topic-id="4.1"]').click()
+    fail_next_response("/api/scaffold")
+    with page.expect_request("**/api/scaffold") as failed_scaffold:
+        page.locator("#transfer-only-scaffold-btn").click()
+    page.locator("#notice-retry-btn").wait_for(timeout=15000)
+    check("regenerating from mistake restores original draft and scope",
+          saved_input() == failed_scaffold.value.post_data_json == original_input and "4.1" in original_input["selected_topics"])
+    page.locator('[data-topic-id="4.1"]').click()
+    page.locator("#problem-input").fill("输入半径，计算圆周长。")
+    edited_input = saved_input()
+    with page.expect_request("**/api/scaffold") as retried:
+        page.locator("#notice-retry-btn").click()
     wait_until(lambda: page.locator("#state-result:not(.hidden)").count() == 1 and not page.locator("#state-result").evaluate("el => el.classList.contains('transfer-only-mode')") and page.locator("#mermaid-render-box svg").count() == 1, timeout=30)
     page.wait_for_timeout(500)
+    check("retry repeats original request and preserves newer draft",
+          retried.value.post_data_json == original_input and saved_input() == edited_input
+          and "4.1" not in edited_input["selected_topics"] and page.input_value("#problem-input") == edited_input["problem"]
+          and context_hint.is_visible() and original_input["problem"] in context_hint.inner_text())
     check("transfer-only 用原题生成脚手架 restores scaffold", page.locator("#mermaid-render-box svg").count() == 1 and "挖空" in page.locator("#meta-blanks").inner_text() and page.locator("#transfer-only-banner").is_hidden(), f"meta={page.locator('#meta-blanks').inner_text()!r}")
+
+    # 通用演示不能被当成原题的评分依据，错题本和复盘也要一致。
+    book_before = page.evaluate("localStorage.getItem('c_scaffold_mistake_book_v1')")
+    page.locator("#sample-buttons button", has_text="闰年判断").first.click()
+    page.locator("#submit-btn").click()
+    page.locator("#demo-only-banner").wait_for(state="visible")
+    fill_even()
+    page.locator("#check-blanks-btn").click()
+    page.wait_for_selector('#check-overall-badge[data-status="warn"]')
+    check("unrelated sample stays ungraded", page.locator("#transfer-content").is_hidden()
+          and page.evaluate("localStorage.getItem('c_scaffold_mistake_book_v1')") == book_before)
+    with page.expect_download() as demo_info:
+        page.locator("#export-review-btn").click()
+    demo_text = Path(demo_info.value.path()).read_text(encoding="utf-8")
+    check("demo export is labelled and isolated", "离线演示" in demo_text and "偶数求和" in demo_text
+          and "闰年" not in demo_text and "全部通过" not in demo_text)
+
+    page.locator("#chapter-list button", has_text="第6章").click()
+    topic = page.locator('[data-topic-id="6.2"]')
+    topic.click()
+    page.locator("#practice-menu summary").click()
+    page.locator("#practice-samples button", has_text="数字后读字符").click()
+    check("sample explains missing topic without enabling it",
+          topic.get_attribute("aria-checked") == "false" and "6.2" not in saved_input()["selected_topics"]
+          and page.locator("#input-alert").is_visible() and "6.2" in page.locator("#input-alert-text").inner_text())
+    before = len(all_requests)
+    page.locator("#submit-btn").click()
+    check("missing prerequisite stays visible on submit without sending the exercise",
+          page.locator("#input-alert").is_visible() and "6.2" in page.locator("#input-alert-text").inner_text()
+          and not any("/api/scaffold" in url for url in all_requests[before:]))
+    topic.click()
+    with page.expect_response("**/api/scaffold") as local:
+        page.locator("#submit-btn").click()
+    page.wait_for_selector("#state-result:not(.hidden)")
+    check("enabling the requested topic restores offline practice",
+          local.value.headers.get("x-provider-used") == "practice" and page.locator("#demo-only-banner").is_hidden())
 
     # --- network hygiene ---
     check("no external network requests (zero-CDN)", len(external_reqs) == 0, f"external={external_reqs[:5]} total_reqs={len(all_requests)}")
@@ -361,10 +517,34 @@ try:
 
     failed = [r for r in results if not r[1]]
     if not failed:
-        succeeded = True
         if ARGS.update_preview:
+            # 截图工具会注入临时样式。使用独立页面，原测试页的所有错误仍完整计入断言。
+            preview = browser.new_page(viewport={"width": 1440, "height": 900}, locale="zh-CN")
+            preview_errors: list[str] = []
+            preview.on("console", lambda m: preview_errors.append(m.text) if m.type == "error" else None)
+            preview.on("pageerror", lambda e: preview_errors.append(str(e)))
+            preview.goto(BASE + "/", wait_until="networkidle")
+            preview.locator("#sample-buttons button", has_text="偶数求和").first.click()
+            preview.locator("#submit-btn").click()
+            preview.locator("#mermaid-render-box svg").wait_for()
+            for i, answer in enumerate(("i <= n", "i % 2 == 0", "sum += i")):
+                preview.locator("#skeleton-code-tbody .blank-inline-input").nth(i).fill(answer)
+            preview.locator("#check-blanks-btn").click()
+            preview.locator("#transfer-content").wait_for()
+            preview.wait_for_timeout(700)
+            preview.evaluate("window.scrollTo(0, 0)")
+            preview.wait_for_timeout(400)
+            if preview_errors:
+                raise RuntimeError(f"预览页加载错误：{preview_errors}")
+            preview.screenshot(path=str(PREVIEW_FULL), full_page=True)
+            preview.close()
+            if preview_errors:
+                print(f"[INFO] 预览截图阶段控制台信息：{preview_errors}", flush=True)
+                if ARGS.browser != "webkit" or any("Refused to apply a stylesheet" not in e for e in preview_errors):
+                    raise RuntimeError("预览截图失败")
             shutil.copyfile(PREVIEW_FULL, REPO / "docs" / "preview.png")
             print(f"[INFO] 已用本次全页截图更新 docs/preview.png（{PREVIEW_FULL.stat().st_size} bytes）", flush=True)
+        succeeded = True
     print(f"\n=== browser E2E: {len(results) - len(failed)}/{len(results)} passed ===", flush=True)
     sys.exit(1 if failed else 0)
 finally:

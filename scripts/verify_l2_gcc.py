@@ -1,13 +1,15 @@
-"""可选：本机 POSIX 编译器（gcc）的真实 L2 语法体检与超时进程组清理验证（不进入 CI 默认门禁）。
+"""本机 POSIX 编译器（gcc）的真实 L2 语法体检与超时进程组清理验证。
 
 用法（POSIX，需本机已安装 gcc 与 pgrep/pkill）：
   python -X utf8 scripts/verify_l2_gcc.py
-Windows 上自动跳过（退出码 0）；未找到白名单 gcc 或探测到实际为 clang（如 macOS /usr/bin/gcc 实为 Apple Clang）时也会跳过。
+Windows、缺少 gcc 或实际为 clang（如 macOS /usr/bin/gcc）时默认跳过；传入 --require-gcc 则失败。
 """
 from __future__ import annotations
 
 import argparse
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -15,8 +17,14 @@ import tempfile
 import time
 from pathlib import Path
 
-ARG_PARSER = argparse.ArgumentParser(description="真实 gcc L2 语法体检与超时进程组清理验证（POSIX，可选，不进入 CI 默认门禁）")
-ARG_PARSER.parse_args()
+ARG_PARSER = argparse.ArgumentParser(description="真实 gcc L2 语法体检与超时进程组清理验证（POSIX）")
+ARG_PARSER.add_argument("--require-gcc", action="store_true", help="缺少 GCC 或测试环境时失败，供 Linux CI 使用")
+ARGS = ARG_PARSER.parse_args()
+
+
+def unavailable(message: str) -> None:
+    print(("[FAIL] " if ARGS.require_gcc else "[SKIP] ") + message)
+    sys.exit(1 if ARGS.require_gcc else 0)
 
 REPO = Path(__file__).resolve().parent.parent
 os.chdir(REPO)
@@ -24,15 +32,13 @@ sys.path.insert(0, str(REPO))
 os.environ["MOCK_MODE"] = "true"
 
 if os.name == "nt":
-    print("[SKIP] verify_l2_gcc.py 仅支持 POSIX（Linux/macOS）；Windows 请在 MinGW 环境下另行验证。")
-    sys.exit(0)
+    unavailable("仅支持 POSIX（Linux/macOS），Windows 请在 MinGW 环境下另行验证。")
 
 PGREP = shutil.which("pgrep") or ""
 PKILL = shutil.which("pkill") or ""
-SLEEP_BIN = shutil.which("sleep") or "/bin/sleep"
-if not (PGREP and PKILL):
-    print("[SKIP] 缺少 pgrep/pkill（procps），无法检查孤儿进程，跳过真实 L2 验证。")
-    sys.exit(0)
+SLEEP_BIN = shutil.which("sleep")
+if not (PGREP and PKILL and SLEEP_BIN):
+    unavailable("缺少 pgrep/pkill 或 sleep，无法检查孤儿进程。")
 
 from fastapi.testclient import TestClient  # noqa: E402
 from backend import main as m  # noqa: E402
@@ -49,12 +55,10 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 # --- 1. compiler discovery -------------------------------------------------
 name, path = m._find_safe_compiler()
 if name != "gcc" or not path:
-    print(f"[SKIP] 未在安全 PATH 中找到 gcc（当前 name={name!r}）；本脚本仅针对 gcc 实测，跳过。")
-    sys.exit(0)
+    unavailable(f"未在安全 PATH 中找到 gcc（当前 name={name!r}）。")
 kind = m._probe_compiler_kind(path, name)
 if kind != "gcc":
-    print(f"[SKIP] 探测到编译器实际类型为 {kind!r}（如 macOS 的 /usr/bin/gcc 实为 Apple Clang）；本脚本仅针对 gcc 实测，跳过。")
-    sys.exit(0)
+    unavailable(f"探测到编译器实际类型为 {kind!r}，本脚本仅针对 gcc 实测。")
 
 # --- 2. direct compile scenarios ------------------------------------------
 good = '#include <stdio.h>\nint main(void) { int x = 0; scanf("%d", &x); printf("%d\\n", x * 2); return 0; }'
@@ -146,36 +150,56 @@ finally:
         shutil.rmtree(empty_dir, ignore_errors=True)
 
 # --- 4. timeout + process-tree kill with fake hung compiler ---------------
-fake_bin = Path(tempfile.mkdtemp(prefix="cs_fake_compiler_"))
+fake_bin = Path(tempfile.mkdtemp(prefix="cs_fake_compiler_")).resolve()
 fake_gcc = fake_bin / "gcc"
-fake_gcc.write_text(f"#!/bin/sh\n{SLEEP_BIN} 61\n", encoding="utf-8")
+# 唯一的绝对路径 + 完整命令行匹配，避免探测或清理系统中无关的 sleep 进程。
+# 显式后台启动并 wait，避免 sh 对最后一条命令做 exec 优化而根本没创建子进程。
+test_sleep = fake_bin / "test-sleep"
+test_sleep.symlink_to(Path(SLEEP_BIN).resolve())
+pid_file = fake_bin / "child.pid"
+fake_gcc.write_text(
+    "#!/bin/sh\n"
+    f"{shlex.quote(str(test_sleep))} 61 </dev/null >/dev/null 2>&1 &\n"
+    f'echo "$!" >> {shlex.quote(str(pid_file))}\n'
+    'wait "$!"\n',
+    encoding="utf-8",
+)
 fake_gcc.chmod(0o755)
-_SLEEP_PATTERN = r"(^|/)sleep 61$"
+_SLEEP_PATTERN = re.escape(str(test_sleep)) + " 61"
 
 
-def sleep_procs() -> list[str]:
-    out = subprocess.run([PGREP, "-af", _SLEEP_PATTERN], capture_output=True, text=True).stdout
-    return [ln for ln in out.splitlines() if "pgrep" not in ln]
+def test_sleep_pids(*, cleanup: bool = False) -> list[str]:
+    proc = subprocess.run(
+        [PKILL if cleanup else PGREP, "-f", "-x", _SLEEP_PATTERN],
+        capture_output=True, text=True, timeout=5,
+    )
+    # 1 表示无匹配；不能把命令自身的异常误当成「无残留」。
+    if proc.returncode not in (0, 1):
+        raise RuntimeError(f"检查测试子进程失败：{proc.stderr}")
+    return proc.stdout.splitlines()
 
 
 try:
     os.environ["PATH"] = str(fake_bin)
     m._COMPILER_KIND_CACHE.clear()
-    t0 = time.time()
+    t0 = time.monotonic()
     found = m._find_safe_compiler()
     check("fake compiler found", bool(found[1]) and Path(found[1]).resolve() == fake_gcc.resolve(), f"found={found}")
     probe_kind = m._probe_compiler_kind(str(fake_gcc), "timeout-fallback")
-    probe_elapsed = time.time() - t0
+    probe_elapsed = time.monotonic() - t0
+    probe_cached = str(fake_gcc) in m._COMPILER_KIND_CACHE
+    probe_children = pid_file.read_text(encoding="ascii").splitlines() if pid_file.exists() else []
     time.sleep(0.3)
-    leftover_after_probe = sleep_procs()
-    subprocess.run([PKILL, "-f", _SLEEP_PATTERN], check=False)
-    time.sleep(0.3)
+    leftover_after_probe = test_sleep_pids()
+    if leftover_after_probe:
+        test_sleep_pids(cleanup=True)
 
-    t1 = time.time()
+    t1 = time.monotonic()
     checked, cname, diags, has_err = m._run_local_c_syntax_check_impl("int main(void){return 0;}")
-    run_elapsed = time.time() - t1
+    run_elapsed = time.monotonic() - t1
     time.sleep(0.3)
-    leftover_after_run = sleep_procs()
+    leftover_after_run = test_sleep_pids()
+    run_children = pid_file.read_text(encoding="ascii").splitlines()[len(probe_children):] if pid_file.exists() else []
     check(
         "hung compiler compile times out and is skipped",
         checked is False and cname == "" and diags == [] and has_err is False and 4.0 <= run_elapsed <= 12.0,
@@ -183,21 +207,23 @@ try:
     )
     check(
         "process-tree kill leaves no orphan sleep after compile timeout",
-        not leftover_after_run,
-        f"leftover={leftover_after_run}",
+        bool(run_children) and not leftover_after_run,
+        f"children={run_children} leftover={leftover_after_run}",
     )
     check(
         "probe timeout (~3s) leaves no orphan sleep and skips cache",
         probe_kind == "timeout-fallback"
         and 2.0 <= probe_elapsed <= 6.0
-        and str(fake_gcc) not in m._COMPILER_KIND_CACHE
+        and not probe_cached
+        and bool(probe_children)
         and not leftover_after_probe,
-        f"probe_elapsed={probe_elapsed:.2f}s kind={probe_kind} cached={str(fake_gcc) in m._COMPILER_KIND_CACHE} leftover_after_probe={leftover_after_probe}",
+        f"probe_elapsed={probe_elapsed:.2f}s kind={probe_kind} cached={probe_cached} children={probe_children} leftover_after_probe={leftover_after_probe}",
     )
 finally:
     os.environ["PATH"] = orig_path
     m._COMPILER_KIND_CACHE.clear()
-    subprocess.run([PKILL, "-f", _SLEEP_PATTERN], check=False)
+    if test_sleep_pids():
+        test_sleep_pids(cleanup=True)
     shutil.rmtree(fake_bin, ignore_errors=True)
 
 failed = [r for r in results if not r[1]]

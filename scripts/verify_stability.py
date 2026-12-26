@@ -1309,7 +1309,8 @@ def run_suite_g(runner: SuiteRunner) -> None:
         async def __aexit__(self, *_exc: Any) -> None:
             return None
 
-    fake_p = app_module.ProviderConfig("primary", "k-test", "https://api.deepseek.com", "deepseek-chat")
+    # 本例只验证漏评，与外部 DNS 和任何实机模型无关。
+    fake_p = app_module.ProviderConfig("primary", "k-test", "http://127.0.0.1:11434/v1", "test-model")
     with patch.object(app_module, "AsyncOpenAI", _FakeAsyncOpenAI):
         all_ok, _summary, items = asyncio.run(
             app_module.call_provider_for_check(
@@ -1332,7 +1333,7 @@ def run_suite_g(runner: SuiteRunner) -> None:
         "G",
         "G03",
         "核查防漏判：模型漏评空位强制标 retry 且 all_passed=False",
-        all_ok is False and item2 is not None and item2.status == "retry",
+        all_ok is False and item2 is not None and item2.status == "retry" and "全部核查通过" not in _summary,
         f"all_passed={all_ok}, item2_status={item2.status if item2 else None}",
     )
 
@@ -2469,7 +2470,10 @@ console.log(JSON.stringify(out));
         service_name = "c-scaffold"
 
         def do_GET(self):  # noqa: N802
-            payload = json.dumps({"service": self.service_name, "status": "ok"}).encode("utf-8")
+            payload = json.dumps({
+                "service": self.service_name, "status": "ok",
+                "version": app_module.APP_VERSION, "installation_id": app_module.INSTALLATION_ID,
+            }).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))

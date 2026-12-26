@@ -29,8 +29,9 @@ _PAREN_SUM = (
 )
 _TWO_INT_OR_FLOAT = r"2(?:\.0*[fFlL]?)?"
 _TWO_FLOAT = r"2\.0*[fFlL]?"
-_CAST_DOUBLE = r"\(\s*double\s*\)"
-_CAST_2 = rf"{_CAST_DOUBLE}\s*{_opt_paren(_TWO_INT_OR_FLOAT)}"
+# 两门成绩均在 0～100，float 也能精确表示其和及所有半分值。
+_FLOAT_CAST = r"\(\s*(?:float|(?:long\s+)?double)\s*\)"
+_CAST_2 = rf"{_FLOAT_CAST}\s*{_opt_paren(_TWO_INT_OR_FLOAT)}"
 _DENOM_2_FLOAT = rf"(?:{_opt_paren(_TWO_FLOAT)}|{_opt_paren(_CAST_2)})"
 _DENOM_2_ANY = rf"(?:{_opt_paren(_TWO_INT_OR_FLOAT)}|{_opt_paren(_CAST_2)})"
 _ONE_FLOAT = r"1\.0*[fFlL]?"
@@ -41,14 +42,14 @@ _DIV_SUM_FLOAT = rf"{_PAREN_SUM}\s*/\s*{_DENOM_2_FLOAT}"
 _HALF_LITERAL = r"0?\.50*[fFlL]?"
 _HALF_RATIO = rf"(?:{_ONE_FACTOR}\s*/\s*{_DENOM_2_ANY}|{_ONE_INT_FACTOR}\s*/\s*{_DENOM_2_FLOAT})"
 _HALF_EXPR = rf"(?:{_opt_paren(_HALF_LITERAL)}|{_opt_paren(_HALF_RATIO)})"
-_CASTED_PAREN_SUM = _opt_paren(rf"{_CAST_DOUBLE}\s*{_PAREN_SUM}")
+_CASTED_PAREN_SUM = _opt_paren(rf"{_FLOAT_CAST}\s*{_PAREN_SUM}")
 _SUM_MUL_ONE_FLOAT = _opt_paren(rf"(?:{_ONE_FACTOR}\s*\*\s*{_PAREN_SUM}|{_PAREN_SUM}\s*\*\s*{_ONE_FACTOR})")
 _SUM_MUL_ONE_INT = _opt_paren(rf"(?:{_ONE_INT_FACTOR}\s*\*\s*{_PAREN_SUM}|{_PAREN_SUM}\s*\*\s*{_ONE_INT_FACTOR})")
 
 
 def _float_var(var: str) -> str:
     v = _opt_paren(var)
-    casted = rf"{_CAST_DOUBLE}\s*{v}"
+    casted = rf"{_FLOAT_CAST}\s*{v}"
     mul_one = rf"(?:{v}\s*\*\s*{_ONE_FACTOR}|{_ONE_FACTOR}\s*\*\s*{v})"
     return _opt_paren(rf"(?:{casted}|{mul_one})")
 
@@ -82,6 +83,7 @@ _FIRST_HALF_SIMPLE = _half_term_simple("first")
 _SECOND_HALF_SIMPLE = _half_term_simple("second")
 _FIRST_HALF_RATIO = _half_term_ratio("first")
 _SECOND_HALF_RATIO = _half_term_ratio("second")
+_LAST_INDEX = _opt_paren(r"(?:size|10)\s*-\s*1")
 
 PRACTICE_CASES = (
     {
@@ -154,8 +156,8 @@ int main(void) {
                     r"^\s*0\s*>=\s*read_count\s*$",
                     r"^\s*!\s*\(\s*read_count\s*==\s*1\s*\)\s*$",
                     r"^\s*!\s*\(\s*1\s*==\s*read_count\s*\)\s*$",
-                    r"^\s*(?:read_count\s*==\s*0|0\s*==\s*read_count)\s*\|\|\s*(?:read_count\s*==\s*EOF|EOF\s*==\s*read_count)\s*$",
-                    r"^\s*(?:read_count\s*==\s*EOF|EOF\s*==\s*read_count)\s*\|\|\s*(?:read_count\s*==\s*0|0\s*==\s*read_count)\s*$",
+                    rf"^\s*{_RC_EQ_0}\s*\|\|\s*{_RC_EQ_EOF}\s*$",
+                    rf"^\s*{_RC_EQ_EOF}\s*\|\|\s*{_RC_EQ_0}\s*$",
                 ],
                 "warn_patterns": [(r"^\s*(?:read_count\s*==\s*0|0\s*==\s*read_count)\s*$", "仅判断等于 0 会漏掉文件结束（EOF，通常为 -1）的情况，试试改为判断是否不等于预期读入项数。")],
                 "retry_feedback": "这里要判断编号是否读取失败。对照第 6 行只请求了 1 个 %d，成功时 read_count 应为多少？",
@@ -360,8 +362,8 @@ int main(void) {
                     r"^\s*size\s*!=\s*i\s*$",
                     r"^\s*i\s*!=\s*10\s*$",
                     r"^\s*10\s*!=\s*i\s*$",
-                    r"^\s*i\s*<=\s*size\s*-\s*1\s*$",
-                    r"^\s*size\s*-\s*1\s*>=\s*i\s*$",
+                    rf"^\s*i\s*<=\s*{_LAST_INDEX}\s*$",
+                    rf"^\s*{_LAST_INDEX}\s*>=\s*i\s*$",
                     r"^\s*i\s*<=\s*9\s*$",
                     r"^\s*9\s*>=\s*i\s*$",
                 ],

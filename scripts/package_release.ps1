@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # C语起手式（C-Scaffold）Release 一键构建与校验脚本
 # 用法（PowerShell）：
-#   .\scripts\package_release.ps1 -Version "v0.7.1"
+#   .\scripts\package_release.ps1 -Version "v0.7.2"
 # 产出（位于 dist\release-<Version>\）：
 #   1. C-Scaffold-<Version>-windows-x64.zip  (便携完整包：含 C语起手式.exe、skills/、.env.example、README、LICENSE)
 #   2. C-Scaffold-<Version>-windows-x64.exe  (单文件绿色版，纯 ASCII 文件名适配 GitHub Releases)
@@ -10,7 +10,7 @@
 # ============================================================================
 
 param(
-    [string]$Version = "v0.7.1",
+    [string]$Version = "v0.7.2",
     [switch]$SkipBuild
 )
 
@@ -124,7 +124,7 @@ function Invoke-SmokeCheckWithRetry {
         $proc = $null
         try {
             $proc = Start-Process -FilePath $ExePath -ArgumentList @("--port", "$port", "--no-browser") -WorkingDirectory $WorkingDir -PassThru -WindowStyle Hidden
-            & $Python -X utf8 $SmokePyPath "$port" "$ExpectedVersion"
+            & $Python -X utf8 $SmokePyPath "$port" "$ExpectedVersion" "$WorkingDir"
             $lastExit = $LASTEXITCODE
             if ($lastExit -eq 0) {
                 return
@@ -170,11 +170,16 @@ if ($AppVersion -ne $ExpectedVersion) {
 Write-Host "[PASS] 版本号预检一致：APP_VERSION=$AppVersion" -ForegroundColor Green
 
 # Step 1: 离线契约、防泄密与全链路稳定性门禁
-Write-Host "`n[1/5] 运行离线契约与安全校验 (verify_v05.py + verify_stability.py)..." -ForegroundColor Cyan
+Write-Host "`n[1/5] 运行离线契约、稳定性、判题、迁移与运行环境校验..." -ForegroundColor Cyan
 & $Python -X utf8 (Join-Path $RootDir "scripts\verify_v05.py")
 if ($LASTEXITCODE -ne 0) { throw "verify_v05.py 校验失败，终止打包。" }
 & $Python -X utf8 (Join-Path $RootDir "scripts\verify_stability.py")
 if ($LASTEXITCODE -ne 0) { throw "verify_stability.py 稳定性门禁失败，终止打包。" }
+
+foreach ($testScript in @("verify_grading.py", "verify_transfer.py", "verify_runtime.py")) {
+    & $Python -X utf8 (Join-Path $RootDir "scripts\$testScript")
+    if ($LASTEXITCODE -ne 0) { throw "$testScript 校验失败，终止打包。" }
+}
 
 # Step 2: 打包最新 C语起手式.exe
 if (-not $SkipBuild) {
@@ -199,7 +204,7 @@ Copy-Item -Force $BuiltExe $SmokeExe
 
 $SmokePy = Join-Path $SmokeDir "smoke_check.py"
 $SmokeCode = @'
-import json, sys, time, urllib.request
+import hashlib, json, os, sys, time, urllib.request
 
 port = sys.argv[1]
 expected_version = sys.argv[2]
@@ -222,6 +227,8 @@ for _ in range(50):
 if not ready:
     raise SystemExit("Smoke test failed: server did not become ready within 12.5s")
 
+installation = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(sys.argv[3])))).hexdigest()[:24]
+assert health.get("installation_id") == installation and health.get("mock_mode") is True, "Unexpected smoke server"
 assert health.get("version") == expected_version, f"Version mismatch: expected {expected_version}, got {health.get('version')}"
 
 with opener.open(f"{base}/", timeout=3) as resp:
@@ -291,6 +298,15 @@ transfer_req = urllib.request.Request(
 with opener.open(transfer_req, timeout=5) as resp:
     tr = json.loads(resp.read().decode("utf-8"))
     assert resp.status == 200 and tr.get("source_mode") == "textbook" and bool(tr.get("problem")), f"Unexpected transfer response: {tr}"
+
+drill_req = urllib.request.Request(
+    f"{base}/api/transfer",
+    data=json.dumps({"chapter": "第10章 函数与程序结构", "selected_topics": ["10.3"], "mode": "textbook"}).encode(),
+    headers={"Content-Type": "application/json"},
+)
+with opener.open(drill_req, timeout=5) as resp:
+    drill = json.load(resp)
+    assert drill["topics"] == ["10.3"] and "自编" in drill["source_label"], "Drill must stay in scope"
 
 print(f"[PASS] Smoke test OK (provider={provider}, default_preset={cfg['preset']}, blanks={len(data['blanks'])}, check=pass, transfer={tr.get('exercise_id')})")
 '@
@@ -411,25 +427,32 @@ $ZipMB = [math]::Round((Get-Item $ZipPath).Length / 1MB, 1)
 $NotesTemplate = @'
 ## C语起手式（C-Scaffold）__VERSION__
 
-面向大一 C99 初学者的**「白话思路 → 思维脚手架」**桌面工作台发布版。双击即用，无需安装 Python 环境。
+面向 C99 初学者的桌面练习工作台。三个平台均可下载便携包，无需安装 Python。
 
-### 下载说明（二选一）
+### Windows x64
 
 | 发行包 | 大小 | 适用场景 |
 | :--- | :---: | :--- |
 | **`__ZIP_NAME__`**（推荐） | __ZIP_MB__ MB | 解压后双击 `C语起手式.exe` 启动。附带配置示例与可编辑的 `skills/` 规则目录。 |
 | **`__EXE_NAME__`** | __EXE_MB__ MB | 双击启动。可在「API 接入」中配置模型或开启离线演示。 |
 
+### Linux x64 与 macOS arm64
+
+- Linux x64 请选择 `C-Scaffold-__VERSION__-linux-x64.tar.gz`，构建环境为 Ubuntu 22.04。使用 `SHA256SUMS-linux-x64.txt` 核对文件。
+- Apple 芯片 Mac 请选择 `C-Scaffold-__VERSION__-macos-arm64.tar.gz`。使用 `SHA256SUMS-macos-arm64.txt` 核对文件。程序未经 Apple 签名与公证，首次打开请留意系统提示。
+- 解压后进入 `C-Scaffold-__VERSION__` 目录，运行 `./C-Scaffold`。若只下载单文件，请先赋予执行权限。
+
 ### 本次更新
 
-- **100% 真离线零 CDN 工作台**：Tailwind CSS、Highlight.js 与 Mermaid 全部本地随应用托管，无外部 CDN 依赖；便携 ZIP 附带 `skills/check_and_transfer.md` 与全部第三方许可文件。
-- **第 4 版教材细则裁剪与 5 步学习闭环**：完整覆盖《C语言程序设计（第4版）》第 2–12 章（11 大章）及章内细则多选，支持在线填空核查与「课本习题 | AI 出题」双模式同构迁移（**38 道**课本习题，39 项细则 topics 并集全覆盖）。
-- **严格 nonce CSP 与安全加固**：首页 `script-src` / `style-src` 去 `'unsafe-inline'`，每次响应随机 nonce，补齐 `document.createElementNS` 与 SVG 解析/重插 nonce 绑定，JSON 解析增加跨平台显式嵌套深度上限；修复 375px 窄屏顶栏重叠。
-- **跨平台兼容性与门禁加固**：修复 clang / Apple Clang 分支误传 GCC 专属参数导致 L2 误报，CI 新增 `verify-macos` 真机门禁，新增 `scripts/build_unix.sh` 与 Release `build-unix`（`ubuntu-22.04` / `macos-latest`），回归门禁增至 **136 项**（新增 H16–H18）。
+- 修改、清空答案或切换练习后，旧核查结果会失效。重新选章只影响下一题，错题本和复盘使用当前练习的提交记录。
+- 修复浮点计算和内置练习的部分等价写法误判。模型漏评、无法判断的答案和通用离线演示不计入错题本。
+- 迁移练习包括 38 道课本题和 55 道明确标注的自编同步题。39 项细则每项均有至少两道独立练习，按所选范围轮换。
+- 启动器优先复用本安装目录下的同版本实例并记住避让后的端口。窄屏顶栏与导图会随窗口宽度调整。
+- 页面资源、内置卡点练习和本地题库可离线使用。自定义题目的生成与语义核查需要可用模型，可在「API 接入」中配置。
 
-打开「API 接入」后可测试模型连接、保存模型配置或启用离线演示。在线生成的可用性与额度取决于所选服务商。
+升级时请先退出旧版并备份个人配置。沿用原浏览器和端口以访问历史记录。自行维护教学规则的用户请同步 `skills/check_and_transfer.md` 中任务 B 的 `topics` 字段。
 
-### 文件校验（SHA-256）
+### Windows 文件校验（SHA-256）
 
 ```text
 __ZIP_HASH__  __ZIP_NAME__
@@ -437,8 +460,8 @@ __EXE_HASH__  __EXE_NAME__
 ```
 '@
 
-if ($Version -ne "v0.7.1") {
-    Write-Warning "当前 RELEASE_NOTES.md 模板（`$NotesTemplate）仍为 v0.7.1 更新说明，请确认发布说明与目标版本 $Version 匹配。"
+if ($Version -ne "v0.7.2") {
+    Write-Warning "当前 RELEASE_NOTES.md 模板（`$NotesTemplate）仍为 v0.7.2 更新说明，请确认发布说明与目标版本 $Version 匹配。"
 }
 
 $Notes = $NotesTemplate.

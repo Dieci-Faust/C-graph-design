@@ -643,6 +643,11 @@
       #mistake-book-btn svg, #api-config-btn svg { display: none; }
       #settings-btn { width: 26px; height: 26px; }
     }
+    @media (max-width: 360px) {
+      #api-config-btn svg { display: block; }
+      #api-config-btn span { display: none; }
+      .workbench-topbar .workbench-width > div:first-child { gap: 4px; }
+    }
 
     /* ==================== 浮层与弹窗（仅在真实透底处保留毛玻璃） ==================== */
     .lin-popover {
@@ -1647,7 +1652,7 @@
           placeholder="粘贴一道 C 语言题目，或写下你的解题思路。"
           class="lin-textarea"
         ></textarea>
-        <div id="input-alert" class="hidden mt-2 text-sm rounded-sm px-3 py-2 border flex items-start gap-2">
+        <div id="input-alert" role="status" class="hidden mt-2 text-sm rounded-sm px-3 py-2 border flex items-start gap-2">
           <span class="shrink-0">!</span>
           <span id="input-alert-text"></span>
         </div>
@@ -1679,6 +1684,7 @@
     </section>
 
     <div class="lin-shell-main rounded-lg overflow-x-clip">
+        <p id="practice-context" role="status" class="hidden bg-inset border-b border-line1 text-fg2 text-sm px-4 py-3 break-words"></p>
 
         <!-- 状态 A：初始引导态 -->
         <div id="state-empty" class="state-enter workbench-placeholder">
@@ -1746,6 +1752,9 @@
               <span id="meta-provider" class="hidden break-all"></span>
             </div>
           </div>
+          <p id="demo-only-banner" role="status" class="hidden rounded-md bg-warn/10 border border-warn/30 text-warn px-3 py-2 text-sm">
+            离线演示 · 偶数求和。下方骨架仅供体验填空，核查不会改变原题的错题记录。要练习输入的题目，请切换到在线模式后重新生成。
+          </p>
           <div id="blank-link-status-row" class="flex items-center flex-wrap gap-x-3 gap-y-1">
             <p id="blank-link-status" class="text-base text-fg2" role="status">点导图中的「思考空」，定位代码和锦囊。</p>
             <button id="blank-hint-jump" type="button" class="hidden lin-btn lin-btn-sm lin-btn-normal">查看对应锦囊</button>
@@ -2333,6 +2342,7 @@
     let selectedChapter = CHAPTERS[2].name;
     const selectedTopicsByChapter = new Map();
     let isMockMode = false;
+    let practiceSamples = [];
     let activePrimaryLabel = "Pollinations 免费 · openai-fast";
     let apiConfigState = null;
     let selectedApiPresetId = "pollinations";
@@ -2366,11 +2376,11 @@
     let currentRightState = "empty";
     let currentNoticeKind = "";
     let totalBlankCount = 0;
-    let currentScaffoldChapter = "";
-    let currentScaffoldProblem = "";
-    let currentScaffoldData = null;
+    // 提交时固定本次练习，重试、核查、迁移和导出均与可编辑草稿分离。
+    let currentPractice = null;
     let currentCheckResult = null;
     let currentTransferProblem = null;
+    let automaticTransfer = false;
     let mistakeBookFilter = "pending";
     let defaultTransferMode = "textbook";
     let transferMode = "textbook";
@@ -2467,6 +2477,7 @@
       charCounter: document.getElementById("char-counter"),
       clearBtn: document.getElementById("clear-btn"),
       inputAlert: document.getElementById("input-alert"),
+      practiceContext: document.getElementById("practice-context"),
       inputAlertText: document.getElementById("input-alert-text"),
       sampleButtons: document.getElementById("sample-buttons"),
       demoSamples: document.getElementById("demo-samples"),
@@ -2507,6 +2518,7 @@
       noticeApiBtn: document.getElementById("notice-api-btn"),
 
       metaChapter: document.getElementById("meta-chapter"),
+      demoOnlyBanner: document.getElementById("demo-only-banner"),
       metaBlanks: document.getElementById("meta-blanks"),
       metaLatency: document.getElementById("meta-latency"),
       metaProvider: document.getElementById("meta-provider"),
@@ -2701,6 +2713,7 @@
     }
 
     function abortAndResetCheck() {
+      // 每次编辑或重置也更新序号。即使响应已到达、abort 不能撤回，旧结果仍会失效。
       checkRequestSeq += 1;
       if (checkAbortController) {
         checkAbortController.abort();
@@ -2709,6 +2722,10 @@
       if (el.checkBlanksBtn) el.checkBlanksBtn.disabled = false;
       el.checkSpinner?.classList.add("hidden");
       if (el.checkBlanksText) el.checkBlanksText.textContent = "提交核查";
+      currentCheckResult = null;
+      el.checkFeedbackPanel.classList.add("hidden");
+      blankAllInputsById.forEach(group => group.forEach(input => delete input.dataset.checkStatus));
+      if (automaticTransfer) abortAndResetTransfer();
     }
 
     function abortAndResetTransfer() {
@@ -2719,6 +2736,19 @@
       }
       el.transferLoading?.classList.add("hidden");
       if (el.transferRefreshBtn) el.transferRefreshBtn.disabled = false;
+      automaticTransfer = false;
+      resetTransferCard();
+      el.transferPanel.classList.add("hidden");
+      if (!userPickedTransferMode) transferMode = defaultTransferMode;
+    }
+
+    function resetTransferCard() {
+      currentTransferProblem = null;
+      el.transferSourceBadge.textContent = "";
+      el.transferSourceBadge.classList.add("hidden");
+      el.transferError.classList.add("hidden");
+      el.transferContent.classList.add("hidden");
+      el.transferApplyBtn.disabled = true;
     }
 
     // =========================================================================
@@ -2797,6 +2827,37 @@
       return (chap.topics || []).map((t) => t.id).filter((id) => chosen.has(id));
     }
 
+    function makePracticeSnapshot(chapter, problem, topics, data = null, demoOnly = false) {
+      return Object.freeze({ chapter, problem, topics: Object.freeze([...topics]), data, demoOnly });
+    }
+
+    function describePracticeScope(practice) {
+      const labels = getChapterObj(practice.chapter).topics;
+      const topics = practice.topics.map(id => labels.find(t => t.id === id)?.label || id);
+      return [practice.chapter, ...topics].join(" · ");
+    }
+
+    function updatePracticeContext(chosenTopics) {
+      const practice = currentPractice;
+      const changed = practice && (
+        practice.chapter !== selectedChapter || practice.problem !== el.problemInput.value.trim() ||
+        practice.topics.length !== chosenTopics.length || practice.topics.some(id => !chosenTopics.includes(id))
+      );
+      el.practiceContext.classList.toggle("hidden", !changed);
+      if (!changed) return;
+      let action = "本次生成沿用提交时的题目和细则。";
+      if (currentRightState === "notice") {
+        action = el.noticeRetryBtn.classList.contains("hidden")
+          ? "以下提示对应上次提交。" : "「重新生成」会重试上次提交，保留当前草稿。";
+      } else if (currentRightState === "result") {
+        action = practice.demoOnly || !practice.data
+          ? "迁移练习沿用原题和细则。" : "核查、迁移和导出沿用原题和细则。";
+        action += "带入新题或重练时会恢复这些细则。";
+      }
+      const message = `草稿已更改。${action} ${describePracticeScope(practice)}。原题为「${practice.problem}」`;
+      if (el.practiceContext.textContent !== message) el.practiceContext.textContent = message;
+    }
+
     function saveDraft() {
       try {
         const topicsPayload = {};
@@ -2868,7 +2929,9 @@
       // 步骤 1：已学章节与本章细则（始终有选中项）
       const curChap = getChapterObj(selectedChapter);
       const totalTopics = curChap && curChap.topics ? curChap.topics.length : 0;
-      const chosenTopics = curChap ? getSelectedTopicIds(curChap.name).length : 0;
+      const selectedIds = curChap ? getSelectedTopicIds(curChap.name) : [];
+      updatePracticeContext(selectedIds);
+      const chosenTopics = selectedIds.length;
       const s1Desc = curChap
         ? (totalTopics > 0 && chosenTopics < totalTopics
           ? `${curChap.code} · ${chosenTopics}/${totalTopics} 细则`
@@ -2927,7 +2990,10 @@
         s4Status = "pending";
         s4Desc = "需先生成骨架";
       } else if (currentRightState === "result") {
-        if (currentCheckResult && currentCheckResult.all_passed) {
+        if (currentCheckResult?.incomplete) {
+          s4Status = "warn";
+          s4Desc = currentPractice?.demoOnly ? "仅演示填空流程" : "核查未完成";
+        } else if (currentCheckResult && currentCheckResult.all_passed) {
           s4Status = "done";
           s4Desc = `全部 ${totalBlankCount} 空核查通过`;
         } else if (currentCheckResult && !currentCheckResult.all_passed) {
@@ -2955,19 +3021,18 @@
       // 步骤 5：延申学习法同构迁移练习
       let s5Status = "pending";
       let s5Desc = transferMode === "textbook" ? "默认课本习题" : "默认 AI 出题";
-      if (isTransferOnly) {
-        if (currentTransferProblem) {
-          s5Status = "done";
-          s5Desc = currentTransferProblem.source_mode === "textbook" ? "已推荐课本习题" : "已生成 AI 迁移题";
-        } else {
-          s5Status = "active";
+      if (currentRightState === "result") {
+        if (transferAbortController) {
+          s5Status = "loading";
           s5Desc = "正在加载迁移题";
-        }
-      } else if (currentRightState === "result") {
-        if (currentTransferProblem) {
+        } else if (!el.transferError.classList.contains("hidden")) {
+          s5Status = "error";
+          s5Desc = "迁移题加载失败，可重试";
+        } else if (currentTransferProblem) {
           s5Status = "done";
-          s5Desc = currentTransferProblem.source_mode === "textbook" ? "已推荐课本习题" : "已生成 AI 迁移题";
-        } else if (s4Status === "done") {
+          s5Desc = currentTransferProblem.source_mode === "textbook" ? "已推荐本地练习"
+            : currentTransferProblem.source_label?.includes("演示") ? "已展示离线变式" : "已生成 AI 迁移题";
+        } else if (isTransferOnly || s4Status === "done") {
           s5Status = "active";
           s5Desc = "可开始迁移挑战";
         }
@@ -3003,6 +3068,7 @@
 
       const isResult = state === "result" && !el.stateResult.classList.contains("transfer-only-mode");
       el.headerResultMeta.classList.toggle("hidden", !isResult);
+      el.demoOnlyBanner.classList.toggle("hidden", !isResult || !currentPractice?.demoOnly);
       el.metaProvider.classList.toggle("hidden", !isResult || !el.metaProvider.textContent);
       updateProgressStepper();
     }
@@ -3177,24 +3243,34 @@
       }
     }
 
+    function practiceTopicHint(sample, selected) {
+      if (!sample?.required_topics?.length) return "";
+      const missing = getChapterObj(sample.chapter).topics.filter(t => sample.required_topics.includes(t.id) && !selected.has(t.id));
+      return missing.length
+        ? `已保留你的勾选。要使用这道内置练习，请先勾选${missing.map(t => t.label).join("、")}。本题可离线练习。`
+        : "";
+    }
+
     function addSampleButton(container, sample) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "lin-btn lin-btn-sm lin-btn-normal rounded-sm text-xs";
+      const demoOnly = isMockMode && container === el.sampleButtons && sample !== QUICK_SAMPLES[0];
+      const label = demoOnly ? `${sample.label}（需在线生成）` : sample.label;
       btn.innerHTML = sample.guard
         ? `<span class="w-1.5 h-1.5 rounded-full bg-warn shrink-0"></span><span>${escapeHtml(sample.label)}</span>`
-        : `<span>${escapeHtml(sample.label)}</span>`;
+        : `<span>${escapeHtml(label)}</span>`;
       btn.addEventListener("click", () => {
         selectedChapter = sample.chapter;
         const chap = getChapterObj(sample.chapter);
-        if (chap && Array.isArray(chap.topics)) {
-          selectedTopicsByChapter.set(chap.name, new Set(chap.topics.map((t) => t.id)));
-        }
+        const selected = getSelectedTopicSet(chap.name);
+        const hint = practiceTopicHint(sample, selected)
+          || (demoOnly ? "离线模式将展示偶数求和样题。请切换到在线模式生成本题。" : "");
         renderChapters();
         el.problemInput.value = sample.problem;
         updateCharCounter();
         saveDraft();
-        showInputAlert("");
+        showInputAlert(hint);
         const menu = container.closest("details");
         if (menu) menu.open = false;
         el.problemInput.focus();
@@ -3215,6 +3291,8 @@
         const response = await fetch("/api/practice-cases");
         if (!response.ok) return;
         const samples = await response.json();
+        if (!Array.isArray(samples)) return;
+        practiceSamples = samples;
         samples.forEach((sample) => addSampleButton(el.practiceSamples, sample));
         el.practiceMenu.hidden = samples.length === 0;
       } catch (error) {
@@ -4142,6 +4220,19 @@
       resetBtnEl.textContent = `${Math.round(state.scale * 100)}%`;
     }
 
+    function fitFlowToViewport(viewport, reset = false) {
+      const modal = viewport === el.modalViewport;
+      const canvas = modal ? el.modalCanvas : el.mermaidRenderBox;
+      const svg = canvas.querySelector("svg");
+      if (!svg || !viewport.clientWidth || !viewport.clientHeight) return;
+      const state = modal ? modalFlow : inlineFlow;
+      const natural = measureSvgNaturalSize(svg, modal ? 480 : 360, modal ? 560 : 460);
+      const width = Math.max(1, viewport.clientWidth - 32);
+      const height = Math.max(modal ? 460 : 400, viewport.clientHeight - (modal ? 56 : 40));
+      state.baseWidth = computeFitWidth(natural, width, height, modal ? 0.95 : 0.92);
+      applyFlowZoom(canvas, modal ? el.modalZoomResetBtn : el.zoomResetBtn, state, reset ? 1 : state.scale);
+    }
+
     function bindDragPanAndWheelZoom(viewportEl, canvasEl, resetBtnEl, state) {
       let dragging = false;
       let startX = 0;
@@ -4339,12 +4430,7 @@
         el.mermaidRenderBox.innerHTML = withCspStyleNonce(svgOutput);
         enhanceFlowchartSvg(el.mermaidRenderBox, latestFlowMeta);
 
-        const svgEl = el.mermaidRenderBox.querySelector("svg");
-        const natural = measureSvgNaturalSize(svgEl, 360, 460);
-        const viewportW = Math.max(1, el.mermaidViewport.clientWidth - 32);
-        const viewportH = Math.max(400, el.mermaidViewport.clientHeight - 40);
-        inlineFlow.baseWidth = computeFitWidth(natural, viewportW, viewportH, 0.92);
-        applyFlowZoom(el.mermaidRenderBox, el.zoomResetBtn, inlineFlow, 1.0);
+        fitFlowToViewport(el.mermaidViewport, true);
         el.mermaidViewport.scrollTo(0, 0);
         isMermaidDegraded = false;
       } catch (err) {
@@ -4370,11 +4456,7 @@
       namespaceSvgIds(svgEl, `modal${++modalSvgSeq}-`);
       pushModal(el.flowModal, () => closeFlowModal(), el.flowModalCloseBtn);
       enhanceFlowchartSvg(el.modalCanvas, latestFlowMeta);
-      const natural = measureSvgNaturalSize(svgEl, 480, 560);
-      const viewportW = Math.max(1, el.modalViewport.clientWidth - 32);
-      const viewportH = Math.max(460, el.modalViewport.clientHeight - 56);
-      modalFlow.baseWidth = computeFitWidth(natural, viewportW, viewportH, 0.95);
-      applyFlowZoom(el.modalCanvas, el.modalZoomResetBtn, modalFlow, 1.0);
+      fitFlowToViewport(el.modalViewport, true);
     }
 
     function closeFlowModal(restoreFocus = true) {
@@ -5069,6 +5151,7 @@
             if (codeRowsByBlank.has(bid)) selectPracticeBlank(bid, false, inputEl);
           });
           inputEl.addEventListener("input", () => {
+            abortAndResetCheck();
             syncBlankInputWidth(inputEl);
             const siblings = blankAllInputsById.get(bid) || [];
             siblings.forEach((sib) => {
@@ -5076,9 +5159,7 @@
                 sib.value = inputEl.value;
                 syncBlankInputWidth(sib);
               }
-              delete sib.dataset.checkStatus;
             });
-            currentCheckResult = null;
             updateBlankFillProgress();
           });
           inputEl.addEventListener("keydown", (e) => {
@@ -5104,8 +5185,8 @@
       el.transferModeAi.setAttribute("aria-pressed", String(transferMode === "ai"));
       if (el.transferDefaultHint) {
         el.transferDefaultHint.textContent = defaultTransferMode === "textbook"
-          ? "免费通道/演示模式默认优先推荐第4版课本习题，也可手动切至 AI 出题"
-          : "当前已接入进阶模型，默认优先 AI 延申出题，也可随时切回课本习题";
+          ? "课本模式包含教材习题和自编同步练习。离线时两种模式都使用本地题库。"
+          : "当前默认 AI 出题，也可切换到课本模式练习教材习题和自编同步题。";
       }
       updateProgressStepper();
     }
@@ -5113,9 +5194,11 @@
     function renderCheckFeedback(result) {
       currentCheckResult = result;
       el.checkFeedbackPanel.classList.remove("hidden");
-      const overallStatus = result.all_passed ? "pass" : "retry";
+      const overallStatus = result.incomplete ? "warn" : result.all_passed ? "pass" : "retry";
       el.checkOverallBadge.dataset.status = overallStatus;
-      el.checkOverallBadge.textContent = result.all_passed ? "✓ 全部核查通过" : "待调整后再核查";
+      el.checkOverallBadge.textContent = result.incomplete
+        ? (currentPractice.demoOnly ? "仅供离线演示" : "核查未完成")
+        : result.all_passed ? "✓ 全部核查通过" : "待调整后再核查";
 
       const sourceMap = {
         precheck: "本地格式预检",
@@ -5139,9 +5222,10 @@
       el.checkItemsList.innerHTML = "";
       (result.items || []).forEach((item) => {
         const inputsForId = blankAllInputsById.get(Number(item.id)) || [];
-        inputsForId.forEach((inp) => { inp.dataset.checkStatus = item.status || "retry"; });
+        const status = item.unassessed ? "warn" : item.status || "retry";
+        inputsForId.forEach((inp) => { inp.dataset.checkStatus = status; });
 
-        const badgeText = item.status === "pass" ? "✓ 通过" : item.status === "warn" ? "! 边界提醒" : "× 需修改";
+        const badgeText = item.unassessed ? "待复核" : status === "pass" ? "✓ 通过" : status === "warn" ? "! 边界提醒" : "× 需修改";
         const row = document.createElement("div");
         row.className = "rounded-md bg-elevated border border-line1 p-2.5 space-y-1";
         row.innerHTML = `
@@ -5149,7 +5233,7 @@
             <button type="button" class="inline-flex items-center gap-1.5 text-xs font-mono text-blank hover:underline cursor-pointer" data-jump-blank="${escapeHtml(item.id)}">
               <span>定位 空 ${escapeHtml(item.id)}</span>
             </button>
-            <span class="check-status-badge" data-status="${escapeHtml(item.status)}">${badgeText}</span>
+            <span class="check-status-badge" data-status="${escapeHtml(status)}">${badgeText}</span>
           </div>
           <p class="text-sm text-fg2">${escapeHtml(item.feedback)}</p>
           ${item.counterexample ? `<p class="text-xs text-fg3 bg-inset border border-line1 rounded-sm px-2 py-1"><span class="text-blank">验证反例：</span>${escapeHtml(item.counterexample)}</p>` : ""}
@@ -5181,15 +5265,14 @@
     }
 
     async function handleCheckBlanks() {
-      if (!rawSkeletonCode || blankInputsById.size === 0) return;
-      if (checkAbortController) checkAbortController.abort();
+      if (!currentPractice?.data || currentRightState !== "result" || !rawSkeletonCode || blankInputsById.size === 0) return;
+      abortAndResetCheck();
+      updateProgressStepper();
       const controller = new AbortController();
       checkAbortController = controller;
-      const mySeq = ++checkRequestSeq;
+      const mySeq = checkRequestSeq;
       const myEpoch = scaffoldEpoch;
-      const chapter = currentScaffoldChapter || selectedChapter;
-      const problem = currentScaffoldProblem || el.problemInput.value.trim();
-      const selectedTopics = getSelectedTopicIds(chapter);
+      const { chapter, problem, topics, demoOnly } = currentPractice;
 
       el.checkBlanksBtn.disabled = true;
       el.checkSpinner.classList.remove("hidden");
@@ -5202,7 +5285,7 @@
           signal: controller.signal,
           body: JSON.stringify({
             chapter,
-            selected_topics: selectedTopics,
+            selected_topics: topics,
             problem,
             skeleton_code: rawSkeletonCode,
             answers: collectBlankAnswers()
@@ -5218,10 +5301,11 @@
           return;
         }
         renderCheckFeedback(data);
-        recordMistakeFromCheck(chapter, problem, selectedTopics, data);
+        const recordable = !demoOnly && !data.incomplete && data.recordable !== false;
+        if (recordable) recordMistakeFromCheck(chapter, problem, topics, data);
         el.checkFeedbackPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        if (data.all_passed) {
-          handleLoadTransfer(false);
+        if (recordable && data.all_passed && el.transferPanel.classList.contains("hidden")) {
+          handleLoadTransfer({ automatic: true });
         }
       } catch (err) {
         if (err && err.name === "AbortError") return;
@@ -5275,19 +5359,28 @@
       trimSeenTransferWindow();
     }
 
-    async function handleLoadTransfer(forceRefresh = false) {
+    function transferScopeWarning(data, practice) {
+      if (data.chapter && data.chapter !== practice.chapter) return "题目超出本次章节，请换一道。";
+      const extra = (Array.isArray(data.topics) ? data.topics : []).filter(id => !practice.topics.includes(id));
+      if (!extra.length) return "";
+      const labels = getChapterObj(practice.chapter).topics;
+      const required = extra.map(id => labels.find(t => t.id === id)?.label || id);
+      return `额外需要：${required.join("、")}。本题仅供参考，请换一道或重新选择已学细则后生成。`;
+    }
+
+    async function handleLoadTransfer({ automatic = false } = {}) {
+      if (!currentPractice || currentRightState !== "result") return;
       if (transferAbortController) transferAbortController.abort();
       const controller = new AbortController();
       transferAbortController = controller;
       const mySeq = ++transferRequestSeq;
       const myEpoch = scaffoldEpoch;
-      const chapter = currentScaffoldChapter || selectedChapter;
-      const problem = currentScaffoldProblem || el.problemInput.value.trim();
+      const { chapter, problem, topics } = currentPractice;
+      automaticTransfer = automatic;
+      resetTransferCard();
 
       el.transferPanel.classList.remove("hidden");
       el.transferLoading.classList.remove("hidden");
-      el.transferError.classList.add("hidden");
-      if (forceRefresh) el.transferContent.classList.add("hidden");
       el.transferRefreshBtn.disabled = true;
       syncTransferModeUI();
       trimSeenTransferWindow();
@@ -5299,7 +5392,7 @@
           signal: controller.signal,
           body: JSON.stringify({
             chapter,
-            selected_topics: getSelectedTopicIds(chapter),
+            selected_topics: topics,
             problem,
             mode: transferMode,
             exclude_ids: seenTransferIds.slice(-MAX_SEEN_TRANSFER_IDS),
@@ -5317,19 +5410,17 @@
         currentTransferProblem = data;
         recordSeenTransfer(data.exercise_id, data.title);
         el.transferSourceBadge.textContent = data.source_label || (data.source_mode === "textbook" ? "课本习题" : "AI 出题");
+        el.transferSourceBadge.classList.remove("hidden");
         el.transferTitle.textContent = data.title || "同构迁移挑战";
-        el.transferChapterTag.textContent = data.chapter || chapter;
+        el.transferChapterTag.textContent = [data.chapter || chapter, ...(Array.isArray(data.topics) ? data.topics : [])].join(" · ");
         el.transferProblem.textContent = data.problem || "";
         el.transferSharedSkill.textContent = data.shared_skill || "";
         el.transferVariationPoint.textContent = data.variation_point || "";
-        if (data.model_advisory) {
-          el.transferAdvisoryBox.textContent = data.model_advisory;
-          el.transferAdvisoryBox.classList.remove("hidden");
-        } else {
-          el.transferAdvisoryBox.classList.add("hidden");
-        }
+        const scopeWarning = transferScopeWarning(data, currentPractice);
+        el.transferApplyBtn.disabled = Boolean(scopeWarning);
+        el.transferAdvisoryBox.textContent = [scopeWarning, data.model_advisory].filter(Boolean).join(" ");
+        el.transferAdvisoryBox.classList.toggle("hidden", !el.transferAdvisoryBox.textContent);
         el.transferContent.classList.remove("hidden");
-        updateProgressStepper();
         el.transferPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
       } catch (err) {
         if (err && err.name === "AbortError") return;
@@ -5342,6 +5433,7 @@
           transferAbortController = null;
           el.transferLoading.classList.add("hidden");
           el.transferRefreshBtn.disabled = false;
+          updateProgressStepper();
         }
       }
     }
@@ -5390,7 +5482,8 @@
       });
     }
 
-    async function renderScaffoldResult(data, chapter, submittedProblem, providerUsed, modelUsed, elapsedSec) {
+    async function renderScaffoldResult(practice, providerUsed, modelUsed, elapsedSec) {
+      const { data, chapter, topics, demoOnly } = practice;
       abortAndResetCheck();
       abortAndResetTransfer();
       scaffoldEpoch += 1;
@@ -5398,17 +5491,11 @@
       visitedBlanks.clear();
       seenTransferIds.length = 0;
       seenTransferTitles.length = 0;
-      currentScaffoldChapter = chapter;
-      currentScaffoldProblem = submittedProblem;
-      currentScaffoldData = data;
-      currentCheckResult = null;
-      currentTransferProblem = null;
-      el.checkFeedbackPanel.classList.add("hidden");
-      el.transferPanel.classList.add("hidden");
+      currentPractice = practice;
       el.stateResult.classList.remove("transfer-only-mode");
       el.blankLinkStatus.textContent = "点导图中的「思考空」，或直接在代码输入框内填写核心逻辑。";
       el.blankHintJump.classList.add("hidden");
-      el.metaChapter.textContent = chapter;
+      el.metaChapter.textContent = demoOnly ? "演示题 · 偶数求和" : `${chapter} · ${topics.join(" / ")}`;
       el.metaLatency.textContent = `${elapsedSec.toFixed(1)}s`;
 
       const providerLabelMap = {
@@ -5491,6 +5578,14 @@
         return;
       }
 
+      const selectedTopics = overrideInput?.topics || getSelectedTopicIds(chapter);
+      const sample = practiceSamples.find(item => item.chapter === chapter && item.problem === problem);
+      const hint = practiceTopicHint(sample, new Set(selectedTopics));
+      if (hint) {
+        showInputAlert(hint, "warn");
+        return;
+      }
+
       if (scaffoldAbortController) scaffoldAbortController.abort();
       abortAndResetCheck();
       abortAndResetTransfer();
@@ -5500,6 +5595,7 @@
       scaffoldAbortController = controller;
       const mySeq = ++scaffoldRequestSeq;
 
+      currentPractice = makePracticeSnapshot(chapter, problem, selectedTopics);
       showInputAlert("");
       setLoading(true);
       startLoadingTicker();
@@ -5507,7 +5603,6 @@
       const startedAt = performance.now();
 
       try {
-        const selectedTopics = getSelectedTopicIds(chapter);
         const resp = await fetch("/api/scaffold", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -5525,7 +5620,7 @@
           const errCode = (data && data.error) || "";
           const errMsg = (data && data.message) || `请求失败（状态码 ${resp.status}），请稍后重试。`;
           const titleByCode = {
-            RATE_LIMITED: "免费公共通道触发限频",
+            RATE_LIMITED: "模型通道触发限频或额度限制",
             TIMEOUT: "模型响应超时",
             INVALID_MODEL_OUTPUT: "模型输出格式未达标（非网络故障）",
             QUALITY_GUARD_INTERCEPTED: "教学质量校验已拦截（非网络故障）",
@@ -5536,7 +5631,7 @@
             || (resp.status === 400
               ? "请检查输入内容"
               : resp.status === 429
-                ? "免费公共通道触发限频"
+                ? "模型通道触发限频或额度限制"
                 : resp.status === 504
                   ? "模型响应超时"
                   : resp.status === 502
@@ -5576,7 +5671,9 @@
           return;
         }
 
-        await renderScaffoldResult(data, chapter, problem, providerUsed, modelUsed, elapsedSec);
+        const demoOnly = resp.headers.get("X-Demo-Only") === "1";
+        const practice = makePracticeSnapshot(chapter, problem, selectedTopics, data, demoOnly);
+        await renderScaffoldResult(practice, providerUsed, modelUsed, elapsedSec);
       } catch (err) {
         if (err && err.name === "AbortError") return;
         if (mySeq !== scaffoldRequestSeq) return;
@@ -5982,7 +6079,7 @@
         isMockMode = Boolean(info.mock_mode);
         isFreePublicChannel = Boolean(info.is_free_public_channel);
         defaultTransferMode = info.default_transfer_mode === "ai" ? "ai" : "textbook";
-        if (!userPickedTransferMode) {
+        if (!userPickedTransferMode && !currentTransferProblem && !transferAbortController) {
           transferMode = defaultTransferMode;
         }
         syncTransferModeUI();
@@ -6078,7 +6175,7 @@
       el.problemInput.focus();
     });
     el.submitBtn.addEventListener("click", () => handleSubmit());
-    el.noticeRetryBtn.addEventListener("click", () => handleSubmit());
+    el.noticeRetryBtn.addEventListener("click", () => handleSubmit(currentPractice));
     el.noticeBackBtn.addEventListener("click", () => el.problemInput.focus());
 
     el.stepperStep1?.addEventListener("click", () => {
@@ -6099,7 +6196,7 @@
     el.stepperStep5?.addEventListener("click", () => {
       if (currentRightState === "result") {
         if (el.transferPanel.classList.contains("hidden")) {
-          handleLoadTransfer(false);
+          handleLoadTransfer();
         } else {
           el.transferPanel.scrollIntoView({ behavior: "smooth", block: "center" });
         }
@@ -6110,15 +6207,13 @@
 
     el.checkBlanksBtn.addEventListener("click", handleCheckBlanks);
     el.resetBlanksBtn.addEventListener("click", () => {
+      abortAndResetCheck();
       blankAllInputsById.forEach((group) => {
         group.forEach((inp) => {
           inp.value = "";
-          delete inp.dataset.checkStatus;
           syncBlankInputWidth(inp);
         });
       });
-      currentCheckResult = null;
-      el.checkFeedbackPanel.classList.add("hidden");
       updateBlankFillProgress();
       const sortedIds = Array.from(blankInputsById.keys()).sort((a, b) => a - b);
       if (sortedIds.length > 0) blankInputsById.get(sortedIds[0])?.focus();
@@ -6144,22 +6239,22 @@
         setTimeout(() => { el.copyFilledText.textContent = "复制已填代码"; }, 2000);
       }
     });
-    el.openTransferBtn.addEventListener("click", () => handleLoadTransfer(false));
-    el.transferRefreshBtn.addEventListener("click", () => handleLoadTransfer(true));
+    el.openTransferBtn.addEventListener("click", () => handleLoadTransfer());
+    el.transferRefreshBtn.addEventListener("click", () => handleLoadTransfer());
     el.transferModeTextbook.addEventListener("click", () => {
       userPickedTransferMode = true;
       transferMode = "textbook";
       syncTransferModeUI();
-      if (!el.transferPanel.classList.contains("hidden")) handleLoadTransfer(true);
+      if (!el.transferPanel.classList.contains("hidden")) handleLoadTransfer();
     });
     el.transferModeAi.addEventListener("click", () => {
       userPickedTransferMode = true;
       transferMode = "ai";
       syncTransferModeUI();
-      if (!el.transferPanel.classList.contains("hidden")) handleLoadTransfer(true);
+      if (!el.transferPanel.classList.contains("hidden")) handleLoadTransfer();
     });
     el.transferApplyBtn.addEventListener("click", () => {
-      if (!currentTransferProblem || !currentTransferProblem.problem) return;
+      if (!currentPractice || !currentTransferProblem?.problem || el.transferApplyBtn.disabled) return;
       const transferProblemRaw = String(currentTransferProblem.problem);
       if (transferProblemRaw.length > MAX_LENGTH) {
         showInputAlert(`迁移题干长度超出 ${MAX_LENGTH} 字上限（当前 ${transferProblemRaw.length} 字），请点击「换一道」或手动精简后再提交。`, "error");
@@ -6168,25 +6263,9 @@
       }
       const transferProblemText = transferProblemRaw.trim();
       if (!transferProblemText) return;
-      const targetChapter = currentTransferProblem.chapter || selectedChapter;
-      if (CHAPTERS.some((c) => c.name === targetChapter)) {
-        selectedChapter = targetChapter;
-        const chap = getChapterObj(targetChapter);
-        if (chap && Array.isArray(currentTransferProblem.topics) && currentTransferProblem.topics.length) {
-          const validSet = new Set((chap.topics || []).map((t) => t.id));
-          const kept = currentTransferProblem.topics.filter((tid) => typeof tid === "string" && validSet.has(tid));
-          if (kept.length > 0) {
-            const setVal = getSelectedTopicSet(chap.name);
-            kept.forEach((tid) => setVal.add(tid));
-          }
-        }
-        renderChapters();
-      }
-      el.problemInput.value = transferProblemText;
-      updateCharCounter();
-      saveDraft();
+      const draft = restorePracticeDraft(currentPractice, transferProblemText);
       el.problemInput.scrollIntoView({ behavior: "smooth", block: "center" });
-      handleSubmit({ chapter: selectedChapter, problem: transferProblemText });
+      handleSubmit(draft);
     });
 
     el.zoomOutBtn.addEventListener("click", () => applyFlowZoom(el.mermaidRenderBox, el.zoomResetBtn, inlineFlow, inlineFlow.scale - inlineFlow.step));
@@ -6246,6 +6325,18 @@
 
     bindDragPanAndWheelZoom(el.mermaidViewport, el.mermaidRenderBox, el.zoomResetBtn, inlineFlow);
     bindDragPanAndWheelZoom(el.modalViewport, el.modalCanvas, el.modalZoomResetBtn, modalFlow);
+    if (typeof ResizeObserver !== "undefined") {
+      const flowResize = new ResizeObserver(entries => {
+        for (const { target } of entries) fitFlowToViewport(target);
+      });
+      flowResize.observe(el.mermaidViewport);
+      flowResize.observe(el.modalViewport);
+    } else {
+      window.addEventListener("resize", () => {
+        fitFlowToViewport(el.mermaidViewport);
+        fitFlowToViewport(el.modalViewport);
+      });
+    }
 
     el.blankHintJump.addEventListener("click", () => {
       const hint = hintsByBlank.get(activeBlankId);
@@ -6435,6 +6526,32 @@
       saveMistakeBook(entries);
     }
 
+    function restorePracticeDraft(item, problem = item.problem) {
+      const chapter = CHAPTERS.find(c => c.name === item.chapter);
+      if (chapter) {
+        selectedChapter = item.chapter;
+        const kept = chapter.topics.map(t => t.id).filter(id => item.topics?.includes(id));
+        if (kept.length) {
+          const before = getSelectedTopicIds(selectedChapter);
+          if (before.length !== kept.length || kept.some(id => !before.includes(id))) {
+            showToast(`已恢复原题的细则：${kept.join(" / ")}。`, "info");
+          }
+          selectedTopicsByChapter.set(item.chapter, new Set(kept));
+        }
+      }
+      el.problemInput.value = problem;
+      renderChapters();
+      updateCharCounter();
+      showInputAlert("");
+      saveDraft();
+      return makePracticeSnapshot(selectedChapter, problem, getSelectedTopicIds(selectedChapter));
+    }
+
+    function restoreMistakeDraft(item) {
+      closeMistakeModal(false);
+      return restorePracticeDraft(item);
+    }
+
     function renderMistakeBookModal() {
       const entries = loadMistakeBook();
       const pending = entries.filter((e) => !e.mastered);
@@ -6519,22 +6636,7 @@
           renderMistakeBookModal();
         });
         card.querySelector(".mistake-retry-btn").addEventListener("click", () => {
-          if (CHAPTERS.some((c) => c.name === item.chapter)) {
-            selectedChapter = item.chapter;
-            if (Array.isArray(item.topics) && item.topics.length > 0) {
-              const chapObj = getChapterObj(item.chapter);
-              const validSet = new Set((chapObj?.topics || []).map((t) => t.id));
-              const kept = item.topics.filter((tid) => validSet.has(tid));
-              if (kept.length > 0) selectedTopicsByChapter.set(item.chapter, new Set(kept));
-            }
-          }
-          el.problemInput.value = item.problem;
-          renderChapters();
-          updateCharCounter();
-          showInputAlert("");
-          saveDraft();
-          closeMistakeModal(false);
-          handleSubmit({ chapter: selectedChapter, problem: item.problem });
+          handleSubmit(restoreMistakeDraft(item));
         });
         card.querySelector(".mistake-transfer-btn").addEventListener("click", () => {
           const problemRaw = String(item.problem || "");
@@ -6544,21 +6646,13 @@
             closeMistakeModal(false);
             return;
           }
+          const draft = restoreMistakeDraft(item);
           const isSameScaffold = Boolean(
-            rawSkeletonCode &&
-            currentScaffoldProblem === item.problem &&
-            currentScaffoldChapter === item.chapter
+            currentRightState === "result" && currentPractice?.data && !currentPractice.demoOnly &&
+            currentPractice.problem === draft.problem && currentPractice.chapter === draft.chapter &&
+            currentPractice.topics.length === draft.topics.length &&
+            draft.topics.every(id => currentPractice.topics.includes(id))
           );
-          if (CHAPTERS.some((c) => c.name === item.chapter)) {
-            selectedChapter = item.chapter;
-            if (Array.isArray(item.topics) && item.topics.length > 0) {
-              const chapObj = getChapterObj(item.chapter);
-              const validSet = new Set((chapObj?.topics || []).map((t) => t.id));
-              const kept = item.topics.filter((tid) => validSet.has(tid));
-              if (kept.length > 0) selectedTopicsByChapter.set(item.chapter, new Set(kept));
-            }
-          }
-          currentScaffoldChapter = CHAPTERS.some((c) => c.name === item.chapter) ? item.chapter : selectedChapter;
           if (!isSameScaffold) {
             abortScaffoldRequest();
             abortAndResetCheck();
@@ -6568,9 +6662,7 @@
             rawSkeletonCode = "";
             latestMermaidSvg = "";
             latestFlowMeta = null;
-            currentScaffoldData = null;
-            currentCheckResult = null;
-            currentTransferProblem = null;
+            currentPractice = draft;
             activeBlankId = null;
             totalBlankCount = 0;
             visitedBlanks.clear();
@@ -6584,18 +6676,10 @@
             el.variablesGrid.innerHTML = "";
             el.blanksContainer.innerHTML = "";
             el.mermaidRenderBox.innerHTML = "";
-            el.checkFeedbackPanel.classList.add("hidden");
           }
-          currentScaffoldProblem = item.problem;
-          el.problemInput.value = item.problem;
-          renderChapters();
-          updateCharCounter();
-          showInputAlert("");
-          saveDraft();
-          closeMistakeModal(false);
           el.stateResult.classList.toggle("transfer-only-mode", !isSameScaffold);
           switchRightState("result");
-          handleLoadTransfer(true);
+          handleLoadTransfer();
         });
         el.mistakeBookList.appendChild(card);
       });
@@ -6682,22 +6766,22 @@
     }
 
     function exportStudyReviewMarkdown() {
-      if (!rawSkeletonCode) return;
-      const chap = currentScaffoldChapter || selectedChapter;
-      const prob = currentScaffoldProblem || el.problemInput.value.trim();
+      if (!rawSkeletonCode || !currentPractice?.data || currentRightState !== "result") return;
+      const { data, demoOnly, topics } = currentPractice;
+      const chap = demoOnly ? "离线演示 · 偶数求和" : currentPractice.chapter;
+      const prob = demoOnly ? QUICK_SAMPLES[0].problem : currentPractice.problem;
       const filledCode = stripControlChars(buildFilledCodeSnapshot(), true);
-      const vars = (currentScaffoldData && Array.isArray(currentScaffoldData.variables)) ? currentScaffoldData.variables : [];
-      const blanks = (currentScaffoldData && Array.isArray(currentScaffoldData.blanks)) ? currentScaffoldData.blanks : [];
-      const mermaidSrc = (currentScaffoldData && currentScaffoldData.mermaid)
-        ? stripControlChars(currentScaffoldData.mermaid, true)
-        : "";
+      const vars = Array.isArray(data.variables) ? data.variables : [];
+      const blanks = Array.isArray(data.blanks) ? data.blanks : [];
+      const mermaidSrc = data.mermaid ? stripControlChars(data.mermaid, true) : "";
       const dateStr = new Date().toISOString().slice(0, 10);
 
       const lines = [
         `# C语起手式学习复盘笔记（${sanitizeMdProse(chap)}）`,
         "",
         `- **日期**：${dateStr}`,
-        `- **章节与已勾细则**：${sanitizeMdProse(chap)}（${sanitizeMdProse(getSelectedTopicIds(chap).join(" / "))}）`,
+        demoOnly ? "- **离线演示**：以下内容仅用于体验填空，不计入原题学习记录。"
+          : `- **章节与已勾细则**：${sanitizeMdProse(chap)}（${sanitizeMdProse(topics.join(" / "))}）`,
         "",
         "## 一、题目与中文思路",
         "",
@@ -6720,14 +6804,16 @@
       lines.push("## 四、我的 C99 补全代码", "", `${cFence}c`, filledCode.trim(), cFence, "");
 
       if (currentCheckResult) {
+        const conclusion = demoOnly ? "仅供离线演示" : currentCheckResult.incomplete ? "核查未完成"
+          : currentCheckResult.all_passed ? "全部通过" : "仍需修改";
         lines.push(
           "## 五、在线核查诊断与踩坑反例",
           "",
-          `- **总体结论**：${currentCheckResult.all_passed ? "全部通过" : "仍需修改"} — ${sanitizeMdProse(currentCheckResult.summary || "")}`,
+          `- **总体结论**：${conclusion} — ${sanitizeMdProse(currentCheckResult.summary || "")}`,
         );
         (currentCheckResult.items || []).forEach((it) => {
           const ce = it.counterexample ? `（反例：${sanitizeMdProse(it.counterexample)}）` : "";
-          lines.push(`- **空 ${sanitizeMdProse(it.id)}** [${sanitizeMdProse(it.status)}]：${sanitizeMdProse(it.feedback || "")}${ce}`);
+          lines.push(`- **空 ${sanitizeMdProse(it.id)}** [${it.unassessed ? "待复核" : sanitizeMdProse(it.status)}]：${sanitizeMdProse(it.feedback || "")}${ce}`);
         });
         lines.push("");
       }
@@ -6755,16 +6841,8 @@
 
     el.mistakeBookBtn?.addEventListener("click", openMistakeModal);
     el.transferOnlyScaffoldBtn?.addEventListener("click", () => {
-      const targetProblem = (currentScaffoldProblem || el.problemInput.value).trim();
-      const targetChapter = (currentScaffoldChapter && CHAPTERS.some((c) => c.name === currentScaffoldChapter))
-        ? currentScaffoldChapter
-        : selectedChapter;
-      selectedChapter = targetChapter;
-      el.problemInput.value = targetProblem;
-      renderChapters();
-      updateCharCounter();
-      saveDraft();
-      handleSubmit({ chapter: targetChapter, problem: targetProblem });
+      if (!currentPractice) return;
+      handleSubmit(restorePracticeDraft(currentPractice));
     });
     el.mistakeModalCloseBtn?.addEventListener("click", () => closeMistakeModal());
     el.mistakeBookModal?.addEventListener("click", (e) => {

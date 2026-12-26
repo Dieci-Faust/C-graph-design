@@ -7,18 +7,20 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.7.1)"
+        description: "Release tag (e.g. v0.7.2)"
         required: true
-        default: "v0.7.1"
+        default: "v0.7.2"
 
 env:
   PYTHONUTF8: "1"
 
 jobs:
-  build-and-release:
+  build-windows:
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
 
     steps:
       - name: Checkout repository
@@ -62,26 +64,20 @@ jobs:
           RELEASE_VER: ${{ steps.meta.outputs.version }}
         run: .\scripts\package_release.ps1 -Version $env:RELEASE_VER
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Stage Windows assets
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.meta.outputs.version }}
-          name: C语起手式（C-Scaffold）${{ steps.meta.outputs.version }}
-          body_path: dist/release-${{ steps.meta.outputs.version }}/RELEASE_NOTES.md
-          files: |
-            dist/release-${{ steps.meta.outputs.version }}/C-Scaffold-${{ steps.meta.outputs.version }}-windows-x64.zip
-            dist/release-${{ steps.meta.outputs.version }}/C-Scaffold-${{ steps.meta.outputs.version }}-windows-x64.exe
-            dist/release-${{ steps.meta.outputs.version }}/SHA256SUMS.txt
+          name: package-windows-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: dist/release-${{ steps.meta.outputs.version }}/
 
-  # Linux / macOS 原生单文件包（PyInstaller 产物与平台绑定，必须在各自 runner 上构建并冒烟）
-  # - ubuntu-22.04：glibc 2.35 基线（ubuntu-latest 已升至 26.04，其产物会要求 GLIBC_2.38，无法在 Ubuntu 22.04 / Debian 12 运行）
-  # - 排在 Windows 发布之后执行：Release 已由 build-and-release 创建，这里只追加本平台资产，避免并发建 Release 竞态
+  # 三个平台全部构建并冒烟通过后，由 publish 一次性发布。
   build-unix:
     name: build-unix (${{ matrix.os }})
-    needs: build-and-release
     runs-on: ${{ matrix.os }}
     permissions:
-      contents: write
+      contents: read
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -147,13 +143,62 @@ jobs:
           RELEASE_VER: ${{ steps.meta.outputs.version }}
         run: bash scripts/build_unix.sh --version "$RELEASE_VER"
 
-      - name: Publish Unix assets to GitHub Release
+      - name: Stage Unix assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ steps.platform.outputs.tag }}
+          if-no-files-found: error
+          compression-level: 0
+          path: dist/release-${{ steps.meta.outputs.version }}/
+
+  publish:
+    needs: [build-windows, build-unix]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build-windows.outputs.version }}
+    steps:
+      - name: Collect all platforms
+        uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: release
+      - name: Verify all six downloads and three manifests
+        working-directory: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for manifest in SHA256SUMS.txt SHA256SUMS-linux-x64.txt SHA256SUMS-macos-arm64.txt; do
+            sha256sum --strict --check "$manifest"
+          done
+          for platform in linux-x64 macos-arm64; do
+            test -s "RELEASE_NOTES-$platform.md"
+            for suffix in "" ".tar.gz"; do
+              cut -c67- "SHA256SUMS-$platform.txt" | grep -Fxq "C-Scaffold-$VERSION-$platform$suffix"
+            done
+          done
+          test -s RELEASE_NOTES.md
+          for ext in exe zip; do
+            cut -c67- SHA256SUMS.txt | grep -Fxq "C-Scaffold-$VERSION-windows-x64.$ext"
+          done
+      - name: Publish all eleven assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.version }}
+          tag_name: ${{ env.VERSION }}
+          name: C语起手式（C-Scaffold）${{ env.VERSION }}
+          body_path: release/RELEASE_NOTES.md
           fail_on_unmatched_files: true
           files: |
-            dist/release-${{ steps.meta.outputs.version }}/C-Scaffold-${{ steps.meta.outputs.version }}-${{ steps.platform.outputs.tag }}.tar.gz
-            dist/release-${{ steps.meta.outputs.version }}/C-Scaffold-${{ steps.meta.outputs.version }}-${{ steps.platform.outputs.tag }}
-            dist/release-${{ steps.meta.outputs.version }}/SHA256SUMS-${{ steps.platform.outputs.tag }}.txt
-            dist/release-${{ steps.meta.outputs.version }}/RELEASE_NOTES-${{ steps.platform.outputs.tag }}.md
+            release/C-Scaffold-${{ env.VERSION }}-windows-x64.zip
+            release/C-Scaffold-${{ env.VERSION }}-windows-x64.exe
+            release/C-Scaffold-${{ env.VERSION }}-linux-x64
+            release/C-Scaffold-${{ env.VERSION }}-linux-x64.tar.gz
+            release/C-Scaffold-${{ env.VERSION }}-macos-arm64
+            release/C-Scaffold-${{ env.VERSION }}-macos-arm64.tar.gz
+            release/SHA256SUMS.txt
+            release/SHA256SUMS-linux-x64.txt
+            release/SHA256SUMS-macos-arm64.txt
+            release/RELEASE_NOTES-linux-x64.md
+            release/RELEASE_NOTES-macos-arm64.md
