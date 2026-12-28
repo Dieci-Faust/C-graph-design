@@ -550,6 +550,8 @@
 
     .workbench-prep .lin-btn-primary { height: 42px; font-size: 14px; font-weight: 600; }
     #blank-hint-jump { font-weight: 600; }
+    #offline-samples .lin-btn { color: var(--blank); white-space: normal; height: auto; min-height: 28px; }
+    #settings-popover { max-height: calc(100vh - 80px); overflow-y: auto; }
 
     .workbench-placeholder {
       display: grid;
@@ -1549,9 +1551,16 @@
               <div class="px-4 py-3 flex items-center justify-between gap-3">
                 <div>
                   <div class="text-sm text-fg1">本地输入草稿</div>
-                  <p class="text-xs text-fg3 mt-0.5">仅存于当前浏览器，零云端存储。</p>
+                  <p class="text-xs text-fg3 mt-0.5">题干和章节选择，与练习进度分开保存。</p>
                 </div>
                 <button id="clear-draft-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal shrink-0">清空</button>
+              </div>
+              <div class="px-4 py-3 flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-sm text-fg1">上次练习进度</div>
+                  <p class="text-xs text-fg3 mt-0.5">本浏览器自动保留最近一次成功生成的练习。共用电脑请在离开前清除。</p>
+                </div>
+                <button id="clear-session-btn" type="button" class="lin-btn lin-btn-sm lin-btn-normal shrink-0">清除练习</button>
               </div>
             </div>
           </div>
@@ -1641,7 +1650,8 @@
           <label for="problem-input" class="workbench-panel-title inline-flex items-center gap-2">
             <span class="workbench-step" aria-hidden="true">2</span>题目或中文思路
           </label>
-          <div class="flex items-center gap-3 text-sm text-fg3">
+          <div class="flex items-center gap-3 text-sm text-fg3 flex-wrap">
+            <button id="resume-session-btn" type="button" class="hidden font-semibold text-blank hover:text-fg1">继续上次练习</button>
             <button id="clear-btn" type="button" class="font-semibold hover:text-fg1 transition-colors">清空</button>
             <span id="char-counter" class="num-tabular">0 / 500</span>
           </div>
@@ -1659,6 +1669,7 @@
 
         <div class="mt-3 flex items-center justify-between gap-3 flex-wrap">
           <div class="flex items-center flex-wrap gap-x-2 gap-y-1">
+            <div id="offline-samples" hidden></div>
             <span class="text-sm font-medium text-fg2">填入示例</span>
             <div class="flex flex-wrap gap-1.5" id="sample-buttons"></div>
             <details class="workbench-example-menu" id="practice-menu" hidden>
@@ -1750,6 +1761,7 @@
               <span id="meta-blanks" class="px-2 rounded-xs bg-[var(--blank-soft)] border border-[var(--blank-line)] text-blank num-tabular"></span>
               <span id="meta-latency" class="num-tabular"></span>
               <span id="meta-provider" class="hidden break-all"></span>
+              <span id="session-status" role="status" class="text-xs text-fg3" title="仅保留最近一次成功生成的练习，可在设置中清除。"></span>
             </div>
           </div>
           <p id="demo-only-banner" role="status" class="hidden rounded-md bg-warn/10 border border-warn/30 text-warn px-3 py-2 text-sm">
@@ -2067,7 +2079,7 @@
         <div class="px-3.5 py-3 rounded-md bg-elevated border border-line1 flex items-center justify-between gap-3">
           <div>
             <div class="text-sm text-fg1">离线演示模式（Mock Mode）</div>
-            <p class="text-xs text-fg3 mt-0.5">不请求外部接口，本地立即演示四件套、防套话拦截与导图降级态。</p>
+            <p class="text-xs text-fg3 mt-0.5">每章可用「本章离线练习」填写并核查。其他题目若无本地规则，仅演示偶数求和。</p>
           </div>
           <button
             id="api-mock-toggle"
@@ -2103,8 +2115,8 @@
     <div class="lin-modal-panel w-full max-w-[680px] max-h-[88vh] flex flex-col overflow-hidden">
       <div class="workbench-panel-heading shrink-0">
         <div class="flex items-center gap-2">
-          <span id="mistake-modal-title" class="workbench-panel-title">个人易错卡点错题本</span>
-          <span class="text-xs text-fg3">仅存本机浏览器 · 零云端上报</span>
+          <span id="mistake-modal-title" class="workbench-panel-title">错题与复习</span>
+          <span class="text-xs text-fg3">仅存本机浏览器</span>
         </div>
         <button id="mistake-modal-close-btn" type="button" class="lin-ghost-btn">
           <span>关闭</span>
@@ -2115,15 +2127,18 @@
       <div class="p-4 overflow-y-auto space-y-3.5">
         <div id="mistake-stats-box" class="rounded-md bg-inset border border-line1 p-3 space-y-2">
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <span class="text-xs font-medium text-fg2">薄弱章节分布</span>
+            <span class="text-xs font-medium text-fg2">复习概览</span>
             <span id="mistake-stats-summary" class="text-xs text-fg3">暂无错题记录</span>
           </div>
           <div id="mistake-chapter-stats" class="flex flex-wrap gap-1.5"></div>
+          <p id="mistake-review-stats" class="text-xs text-fg2 leading-5"></p>
+          <p class="text-xs text-fg3 leading-5">订正后进入待巩固。重置填空或重新生成，再次通过才计为已掌握。最多保留 200 条，优先保留未掌握的题。</p>
         </div>
 
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="transfer-mode-switch" role="group" aria-label="错题状态筛选">
+          <div class="transfer-mode-switch flex-wrap" role="group" aria-label="错题状态筛选">
             <button id="mistake-filter-pending" type="button" class="transfer-mode-btn" aria-pressed="true">待攻克</button>
+            <button id="mistake-filter-review" type="button" class="transfer-mode-btn" aria-pressed="false">待巩固</button>
             <button id="mistake-filter-all" type="button" class="transfer-mode-btn" aria-pressed="false">全部</button>
             <button id="mistake-filter-mastered" type="button" class="transfer-mode-btn" aria-pressed="false">已掌握</button>
           </div>
@@ -2144,6 +2159,8 @@
     const MAX_LENGTH = 500;
     const STORAGE_KEY_GLASS = "c_scaffold_glass_rim";
     const STORAGE_KEY_DRAFT = "c_scaffold_draft";
+    const STORAGE_KEY_SESSION = "c_scaffold_session_v1";
+    const MAX_SESSION_CHARS = 256 * 1024;
     const STORAGE_KEY_MISTAKES = "c_scaffold_mistake_book_v1";
 
     let CHAPTERS = [
@@ -2343,6 +2360,7 @@
     const selectedTopicsByChapter = new Map();
     let isMockMode = false;
     let practiceSamples = [];
+    let offlineSamples = [];
     let activePrimaryLabel = "Pollinations 免费 · openai-fast";
     let apiConfigState = null;
     let selectedApiPresetId = "pollinations";
@@ -2379,15 +2397,19 @@
     // 提交时固定本次练习，重试、核查、迁移和导出均与可编辑草稿分离。
     let currentPractice = null;
     let currentCheckResult = null;
+    let checkedInput = "";
+    let lastSessionText = null;
     let currentTransferProblem = null;
     let automaticTransfer = false;
     let mistakeBookFilter = "pending";
+    let practiceRound = "";
     let defaultTransferMode = "textbook";
     let transferMode = "textbook";
     let userPickedTransferMode = false;
     let isFreePublicChannel = true;
     const seenTransferIds = [];
     const seenTransferTitles = [];
+    let transferScope = "";
     const visitedBlanks = new Set();
     const codeRowsByBlank = new Map();
     const blankInputsById = new Map();
@@ -2447,6 +2469,9 @@
       glassToggleBtn: document.getElementById("glass-toggle-btn"),
       glassToggleKnob: document.getElementById("glass-toggle-knob"),
       clearDraftBtn: document.getElementById("clear-draft-btn"),
+      clearSessionBtn: document.getElementById("clear-session-btn"),
+      resumeSessionBtn: document.getElementById("resume-session-btn"),
+      sessionStatus: document.getElementById("session-status"),
 
       apiModal: document.getElementById("api-modal"),
       apiModalCloseBtn: document.getElementById("api-modal-close-btn"),
@@ -2483,6 +2508,7 @@
       demoSamples: document.getElementById("demo-samples"),
       practiceMenu: document.getElementById("practice-menu"),
       practiceSamples: document.getElementById("practice-samples"),
+      offlineSamples: document.getElementById("offline-samples"),
       submitBtn: document.getElementById("submit-btn"),
       submitSpinner: document.getElementById("submit-spinner"),
       submitBtnText: document.getElementById("submit-btn-text"),
@@ -2583,6 +2609,8 @@
       mistakeStatsSummary: document.getElementById("mistake-stats-summary"),
       mistakeChapterStats: document.getElementById("mistake-chapter-stats"),
       mistakeFilterPending: document.getElementById("mistake-filter-pending"),
+      mistakeFilterReview: document.getElementById("mistake-filter-review"),
+      mistakeReviewStats: document.getElementById("mistake-review-stats"),
       mistakeFilterAll: document.getElementById("mistake-filter-all"),
       mistakeFilterMastered: document.getElementById("mistake-filter-mastered"),
       mistakeClearBtn: document.getElementById("mistake-clear-btn"),
@@ -2723,6 +2751,7 @@
       el.checkSpinner?.classList.add("hidden");
       if (el.checkBlanksText) el.checkBlanksText.textContent = "提交核查";
       currentCheckResult = null;
+      checkedInput = "";
       el.checkFeedbackPanel.classList.add("hidden");
       blankAllInputsById.forEach(group => group.forEach(input => delete input.dataset.checkStatus));
       if (automaticTransfer) abortAndResetTransfer();
@@ -2749,6 +2778,43 @@
       el.transferError.classList.add("hidden");
       el.transferContent.classList.add("hidden");
       el.transferApplyBtn.disabled = true;
+    }
+
+    function resetWorkbench(nextPractice = null) {
+      abortScaffoldRequest();
+      abortAndResetCheck();
+      abortAndResetTransfer();
+      scaffoldEpoch += 1;
+      mermaidRenderSeq += 1;
+      rawSkeletonCode = "";
+      latestMermaidSvg = "";
+      latestFlowMeta = null;
+      currentPractice = nextPractice;
+      activeBlankId = null;
+      totalBlankCount = 0;
+      visitedBlanks.clear();
+      codeRowsByBlank.clear();
+      blankInputsById.clear();
+      blankAllInputsById.clear();
+      hintsByBlank.clear();
+      if (nextPractice) useTransferScope(nextPractice);
+      else {
+        transferScope = "";
+        seenTransferIds.length = 0;
+        seenTransferTitles.length = 0;
+      }
+      el.resumeSessionBtn.classList.add("hidden");
+      el.skeletonCodeTbody.replaceChildren();
+      el.variablesGrid.replaceChildren();
+      el.blanksContainer.replaceChildren();
+      el.mermaidRenderBox.replaceChildren();
+      el.fallbackStepsList.replaceChildren();
+      el.checkItemsList.replaceChildren();
+      el.checkSummaryText.textContent = "";
+      el.checkAdvisoryBox.textContent = "";
+      el.checkCompilerOutput.textContent = "";
+      el.transferTitle.textContent = "";
+      el.transferProblem.textContent = "";
     }
 
     // =========================================================================
@@ -2872,7 +2938,9 @@
             problem: el.problemInput.value
           })
         );
-      } catch {}
+      } catch {
+        showToast("无法保存输入草稿，请检查浏览器存储设置与可用空间。");
+      }
     }
 
     function restoreDraft() {
@@ -2901,6 +2969,175 @@
           el.problemInput.value = draft.problem.slice(0, MAX_LENGTH);
         }
       } catch {}
+    }
+
+    // 只持久化教学数据。导图从源文本重新渲染，不存 HTML、服务器配置或请求凭据。
+    function checkInputSnapshot() {
+      const { chapter, problem, topics, demoOnly } = currentPractice;
+      return JSON.stringify([chapter, problem, topics, demoOnly, rawSkeletonCode, collectBlankAnswers()]);
+    }
+
+    function sessionStatus(ok, message) {
+      if (el.sessionStatus.textContent !== message) el.sessionStatus.textContent = message;
+      el.sessionStatus.classList.toggle("text-warn", !ok);
+      el.sessionStatus.classList.toggle("text-fg3", ok);
+    }
+
+    function sessionConflict() {
+      sessionStatus(false, "其他页面已更新或清除进度。本页暂停自动保存，请刷新后续练。");
+    }
+
+    function stalePractice() {
+      try {
+        if (localStorage.getItem(STORAGE_KEY_SESSION) === lastSessionText) return false;
+      } catch {
+        // 禁用本地存储时仍允许在本页临时练习。
+        return false;
+      }
+      sessionConflict();
+      showToast("其他页面已更新练习，未记录本次核查，请刷新后继续。", "warn");
+      return true;
+    }
+
+    window.addEventListener("storage", event => {
+      if ((event.key === STORAGE_KEY_SESSION || event.key === null) &&
+          currentRightState === "result" && currentPractice?.data && event.newValue !== lastSessionText) {
+        sessionConflict();
+      }
+    });
+
+    function saveSession() {
+      if (currentRightState !== "result" || !currentPractice?.data) return;
+      try {
+        // 别页可能已经订正或清除。写入前再核对，不能只依赖异步 storage 事件。
+        if (localStorage.getItem(STORAGE_KEY_SESSION) !== lastSessionText) {
+          sessionConflict();
+          return;
+        }
+        const session = {
+          version: 1,
+          practice: currentPractice,
+          practiceRound,
+          // 保留填写中的空格。向核查接口提交时才做 trim。
+          answers: Object.fromEntries(Array.from(blankInputsById, ([id, input]) => [id, input.value])),
+          openHints: Array.from(hintsByBlank.keys()).filter(id => hintsByBlank.get(id).open),
+          check: currentCheckResult && checkedInput === checkInputSnapshot()
+            ? { input: checkedInput, result: { ...currentCheckResult, filled_code: undefined } } : null,
+          transfer: currentTransferProblem,
+          automaticTransfer,
+          transferMode,
+          userPickedTransferMode,
+          seenTransferIds,
+          seenTransferTitles
+        };
+        const text = JSON.stringify(session);
+        if (text.length > MAX_SESSION_CHARS) throw new RangeError("练习过大");
+        localStorage.setItem(STORAGE_KEY_SESSION, text);
+        lastSessionText = text;
+        sessionStatus(true, "进度已存于本机");
+      } catch {
+        // 不能在重启时把旧答案及点评当作刚才的进度。
+        try {
+          if (localStorage.getItem(STORAGE_KEY_SESSION) === lastSessionText) {
+            localStorage.removeItem(STORAGE_KEY_SESSION);
+            lastSessionText = null;
+          }
+        } catch {}
+        sessionStatus(false, "进度未保存，请检查浏览器存储或导出复盘");
+      }
+    }
+
+    function validSavedSession(session) {
+      const { chapter, problem, topics, data, demoOnly } = session?.practice || {};
+      const definition = CHAPTERS.find(item => item.name === chapter);
+      const strings = (items, limit, size) => Array.isArray(items) && items.length <= limit &&
+        items.every(item => typeof item === "string" && item.length <= size);
+      if (session?.version !== 1 || !definition || typeof demoOnly !== "boolean" ||
+          typeof problem !== "string" || !problem.trim() || problem.length > MAX_LENGTH ||
+          !strings(topics, definition.topics.length, 32) || !topics.length ||
+          new Set(topics).size !== topics.length || !topics.every(id => definition.topics.some(t => t.id === id)) ||
+          data?.rejected !== false || typeof data.skeleton_code !== "string" || data.skeleton_code.length > 32000 ||
+          typeof data.mermaid !== "string" || data.mermaid.length > 32000 ||
+          !strings(data.fallback_steps, 128, 8000) ||
+          !Array.isArray(data.variables) || data.variables.length > 128 ||
+          !data.variables.every(v => v && strings([v.name, v.type, v.purpose], 3, 8000)) ||
+          !Array.isArray(data.blanks) || !data.blanks.length || data.blanks.length > 10 ||
+          !data.blanks.every(b => b && Number.isInteger(b.id) && typeof b.hint === "string") ||
+          !session.answers || Array.isArray(session.answers) || typeof session.answers !== "object" ||
+          !strings(Object.values(session.answers), 10, 500) ||
+          !Array.isArray(session.openHints) || !session.openHints.every(Number.isInteger) ||
+          !strings(session.seenTransferIds, MAX_SEEN_TRANSFER_IDS, MAX_SEEN_TRANSFER_ID_LEN) ||
+          !strings(session.seenTransferTitles, MAX_SEEN_TRANSFER_TITLES, MAX_TRANSFER_TITLE_LEN)) return false;
+      const ids = new Set(extractLexicalBlankSlots(data.skeleton_code).slots.map(slot => slot.bid));
+      return ids.size === data.blanks.length && ids.size === Object.keys(session.answers).length &&
+        new Set(data.blanks.map(b => b.id)).size === ids.size &&
+        data.blanks.every(b => ids.has(b.id) && typeof session.answers[b.id] === "string");
+    }
+
+    function restoreSessionProgress(session) {
+      blankAllInputsById.forEach((group, id) => group.forEach(input => {
+        input.value = session.answers[id];
+        syncBlankInputWidth(input);
+      }));
+      for (const id of session.openHints) {
+        const hint = hintsByBlank.get(id);
+        if (hint) hint.open = true;
+      }
+      updateBlankFillProgress();
+      seenTransferIds.splice(0, seenTransferIds.length, ...session.seenTransferIds);
+      seenTransferTitles.splice(0, seenTransferTitles.length, ...session.seenTransferTitles);
+      const result = session.check?.result;
+      const canRestoreCheck = session.check?.input === checkInputSnapshot() &&
+        typeof result?.all_passed === "boolean" && typeof result.incomplete === "boolean" &&
+        typeof result.summary === "string" && typeof result.check_source === "string" &&
+        (!result.all_passed || (!result.incomplete && !currentPractice.demoOnly)) &&
+        Array.isArray(result.items) && result.items.length === blankInputsById.size &&
+        new Set(result.items.map(item => item?.id)).size === blankInputsById.size &&
+        result.items.every(item => item && blankInputsById.has(item.id) &&
+          typeof item.feedback === "string" && ["pass", "warn", "retry"].includes(item.status) &&
+          (!item.unassessed || result.incomplete) && (!result.all_passed || item.status !== "retry")) &&
+        Array.isArray(result.compiler_diagnostics) && result.compiler_diagnostics.every(s => typeof s === "string");
+      // 只重绘，不提交核查、不写入错题本、不发出自动出题请求。
+      if (canRestoreCheck) renderCheckFeedback(result);
+      const transfer = session.transfer;
+      if (transfer && (!session.automaticTransfer || (canRestoreCheck && result.all_passed)) &&
+          transfer.chapter === currentPractice.chapter && typeof transfer.problem === "string" &&
+          typeof transfer.source_label === "string" && typeof transfer.title === "string" &&
+          Array.isArray(transfer.topics) && !transferScopeWarning(transfer, currentPractice)) {
+        automaticTransfer = session.automaticTransfer === true;
+        transferMode = session.transferMode === "ai" ? "ai" : "textbook";
+        userPickedTransferMode = session.userPickedTransferMode === true;
+        displayTransfer(transfer);
+      }
+      el.resumeSessionBtn.classList.remove("hidden");
+      sessionStatus(true, "已恢复上次练习");
+    }
+
+    async function restoreSession() {
+      let raw;
+      try {
+        raw = localStorage.getItem(STORAGE_KEY_SESSION);
+      } catch {
+        showToast("无法读取上次练习，请检查浏览器存储设置。");
+        return;
+      }
+      if (!raw) return;
+      try {
+        const session = raw.length <= MAX_SESSION_CHARS && JSON.parse(raw);
+        if (!validSavedSession(session)) throw new Error("格式不兼容");
+        lastSessionText = raw;
+        const p = session.practice;
+        const practice = makePracticeSnapshot(p.chapter, p.problem, p.topics, p.data, p.demoOnly);
+        await renderScaffoldResult(practice, "", "", 0, session);
+      } catch {
+        try {
+          if (localStorage.getItem(STORAGE_KEY_SESSION) === raw) localStorage.removeItem(STORAGE_KEY_SESSION);
+        } catch {}
+        lastSessionText = null;
+        resetWorkbench();
+        switchRightState("empty");
+        showToast("上次练习不完整或格式已更改，已跳过恢复。输入草稿和错题本仍保留。");
+      }
     }
 
     function setStepperNode(btnEl, descEl, stepNum, status, desc) {
@@ -3223,6 +3460,7 @@
 
       renderChapterTopics();
       renderChapterScopeHint();
+      renderOfflineSample();
       updateProgressStepper();
     }
 
@@ -3256,7 +3494,11 @@
       btn.type = "button";
       btn.className = "lin-btn lin-btn-sm lin-btn-normal rounded-sm text-xs";
       const demoOnly = isMockMode && container === el.sampleButtons && sample !== QUICK_SAMPLES[0];
-      const label = demoOnly ? `${sample.label}（需在线生成）` : sample.label;
+      if (container === el.offlineSamples) {
+        btn.title = [sample.source_label, ...sample.required_topics].join(" · ");
+      }
+      const label = container === el.offlineSamples ? `本章离线练习 · ${sample.label}`
+        : demoOnly ? `${sample.label}（需在线生成）` : sample.label;
       btn.innerHTML = sample.guard
         ? `<span class="w-1.5 h-1.5 rounded-full bg-warn shrink-0"></span><span>${escapeHtml(sample.label)}</span>`
         : `<span>${escapeHtml(label)}</span>`;
@@ -3284,6 +3526,26 @@
       QUICK_SAMPLES.filter((s) => !s.mockOnly || isMockMode).forEach((sample) => {
         addSampleButton(sample.guard ? el.demoSamples : el.sampleButtons, sample);
       });
+    }
+
+    function renderOfflineSample() {
+      const entry = isMockMode && offlineSamples.find(item => item.chapter === selectedChapter);
+      el.offlineSamples.replaceChildren();
+      el.offlineSamples.hidden = !entry;
+      if (entry) addSampleButton(el.offlineSamples, entry);
+    }
+
+    async function loadOfflineSamples() {
+      try {
+        const response = await fetch("/api/offline-exercises");
+        if (!response.ok) return;
+        const samples = await response.json();
+        if (!Array.isArray(samples)) return;
+        offlineSamples = samples;
+        renderOfflineSample();
+      } catch (error) {
+        console.warn("本章离线练习暂不可用。", error);
+      }
     }
 
     async function loadPracticeSamples() {
@@ -5161,6 +5423,7 @@
               }
             });
             updateBlankFillProgress();
+            saveSession();
           });
           inputEl.addEventListener("keydown", (e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -5184,15 +5447,23 @@
       el.transferModeTextbook.setAttribute("aria-pressed", String(transferMode === "textbook"));
       el.transferModeAi.setAttribute("aria-pressed", String(transferMode === "ai"));
       if (el.transferDefaultHint) {
-        el.transferDefaultHint.textContent = defaultTransferMode === "textbook"
-          ? "课本模式包含教材习题和自编同步练习。离线时两种模式都使用本地题库。"
+        const demo = isMockMode && currentTransferProblem && !currentTransferProblem.offline_gradable;
+        el.transferApplyBtn.textContent = demo ? "带入查看演示 →" : "带入工作台开始挑战 →";
+        el.transferDefaultHint.textContent = demo
+          ? "本题需在线生成。离线带入仅演示偶数求和，不批改本题。"
+          : isMockMode && currentTransferProblem ? "本题可离线填写并核查。"
+          : isMockMode ? "离线时两种模式均使用本地题库。"
+          : defaultTransferMode === "textbook" ? "课本模式包含教材习题和自编同步练习。"
           : "当前默认 AI 出题，也可切换到课本模式练习教材习题和自编同步题。";
+        el.transferDefaultHint.classList.toggle("text-warn", Boolean(demo));
+        el.transferDefaultHint.classList.toggle("text-fg4", !demo);
       }
       updateProgressStepper();
     }
 
     function renderCheckFeedback(result) {
       currentCheckResult = result;
+      checkedInput = checkInputSnapshot();
       el.checkFeedbackPanel.classList.remove("hidden");
       const overallStatus = result.incomplete ? "warn" : result.all_passed ? "pass" : "retry";
       el.checkOverallBadge.dataset.status = overallStatus;
@@ -5202,8 +5473,9 @@
 
       const sourceMap = {
         precheck: "本地格式预检",
-        "practice-rule": "内置卡点规则核查",
+        "practice-rule": "内置练习规则核查",
         mock: "离线演示核查",
+        "ai-assisted": "AI 参考 · 本地比对",
         ai: "AI 苏格拉底核查"
       };
       const srcLabel = sourceMap[result.check_source] || result.check_source || "核查完成";
@@ -5265,9 +5537,11 @@
     }
 
     async function handleCheckBlanks() {
+      if (stalePractice()) return;
       if (!currentPractice?.data || currentRightState !== "result" || !rawSkeletonCode || blankInputsById.size === 0) return;
       abortAndResetCheck();
       updateProgressStepper();
+      saveSession();
       const controller = new AbortController();
       checkAbortController = controller;
       const mySeq = checkRequestSeq;
@@ -5292,7 +5566,7 @@
           })
         });
         const data = await resp.json().catch(() => null);
-        if (mySeq !== checkRequestSeq || myEpoch !== scaffoldEpoch) return;
+        if (mySeq !== checkRequestSeq || myEpoch !== scaffoldEpoch || stalePractice()) return;
         if (!resp.ok || !data) {
           clearCheckFeedbackDetails(
             "核查暂未完成",
@@ -5303,6 +5577,7 @@
         renderCheckFeedback(data);
         const recordable = !demoOnly && !data.incomplete && data.recordable !== false;
         if (recordable) recordMistakeFromCheck(chapter, problem, topics, data);
+        saveSession();
         el.checkFeedbackPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
         if (recordable && data.all_passed && el.transferPanel.classList.contains("hidden")) {
           handleLoadTransfer({ automatic: true });
@@ -5328,6 +5603,15 @@
     const MAX_SEEN_TRANSFER_ID_LEN = 64;
     const MAX_SEEN_TRANSFER_TITLES = 30;
     const MAX_TRANSFER_TITLE_LEN = 120;
+
+    // 只有题目真正生成后才切换范围，编辑输入框或生成失败不影响当前学习记录。
+    function useTransferScope(practice) {
+      const scope = JSON.stringify([practice.chapter, [...practice.topics].sort()]);
+      if (scope === transferScope) return;
+      transferScope = scope;
+      seenTransferIds.length = 0;
+      seenTransferTitles.length = 0;
+    }
 
     function trimSeenTransferWindow() {
       if (seenTransferIds.length > MAX_SEEN_TRANSFER_IDS) {
@@ -5368,6 +5652,24 @@
       return `额外需要：${required.join("、")}。本题仅供参考，请换一道或重新选择已学细则后生成。`;
     }
 
+    function displayTransfer(data) {
+      currentTransferProblem = data;
+      el.transferPanel.classList.remove("hidden");
+      el.transferSourceBadge.textContent = data.source_label || (data.source_mode === "textbook" ? "课本习题" : "AI 出题");
+      el.transferSourceBadge.classList.remove("hidden");
+      el.transferTitle.textContent = data.title || "同构迁移挑战";
+      el.transferChapterTag.textContent = [data.chapter || currentPractice.chapter, ...(Array.isArray(data.topics) ? data.topics : [])].join(" · ");
+      el.transferProblem.textContent = data.problem || "";
+      el.transferSharedSkill.textContent = data.shared_skill || "";
+      el.transferVariationPoint.textContent = data.variation_point || "";
+      const scopeWarning = transferScopeWarning(data, currentPractice);
+      el.transferApplyBtn.disabled = Boolean(scopeWarning);
+      el.transferAdvisoryBox.textContent = [scopeWarning, data.model_advisory].filter(Boolean).join(" ");
+      el.transferAdvisoryBox.classList.toggle("hidden", !el.transferAdvisoryBox.textContent);
+      el.transferContent.classList.remove("hidden");
+      syncTransferModeUI();
+    }
+
     async function handleLoadTransfer({ automatic = false } = {}) {
       if (!currentPractice || currentRightState !== "result") return;
       if (transferAbortController) transferAbortController.abort();
@@ -5378,6 +5680,7 @@
       const { chapter, problem, topics } = currentPractice;
       automaticTransfer = automatic;
       resetTransferCard();
+      saveSession();
 
       el.transferPanel.classList.remove("hidden");
       el.transferLoading.classList.remove("hidden");
@@ -5407,20 +5710,13 @@
           el.transferContent.classList.add("hidden");
           return;
         }
-        currentTransferProblem = data;
+        // 首题也算已见。后续换题不能不断把原题移到队尾。
+        if (data.original_exercise_id && !seenTransferIds.includes(data.original_exercise_id)) {
+          recordSeenTransfer(data.original_exercise_id, "");
+        }
         recordSeenTransfer(data.exercise_id, data.title);
-        el.transferSourceBadge.textContent = data.source_label || (data.source_mode === "textbook" ? "课本习题" : "AI 出题");
-        el.transferSourceBadge.classList.remove("hidden");
-        el.transferTitle.textContent = data.title || "同构迁移挑战";
-        el.transferChapterTag.textContent = [data.chapter || chapter, ...(Array.isArray(data.topics) ? data.topics : [])].join(" · ");
-        el.transferProblem.textContent = data.problem || "";
-        el.transferSharedSkill.textContent = data.shared_skill || "";
-        el.transferVariationPoint.textContent = data.variation_point || "";
-        const scopeWarning = transferScopeWarning(data, currentPractice);
-        el.transferApplyBtn.disabled = Boolean(scopeWarning);
-        el.transferAdvisoryBox.textContent = [scopeWarning, data.model_advisory].filter(Boolean).join(" ");
-        el.transferAdvisoryBox.classList.toggle("hidden", !el.transferAdvisoryBox.textContent);
-        el.transferContent.classList.remove("hidden");
+        displayTransfer(data);
+        saveSession();
         el.transferPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
       } catch (err) {
         if (err && err.name === "AbortError") return;
@@ -5473,30 +5769,33 @@
         details.appendChild(summary);
         details.appendChild(body);
         details.addEventListener("toggle", () => {
+          if (hintsByBlank.get(blankId) !== details) return;
           if (details.open) {
             visitedBlanks.add(blankId);
             updateProgressStepper();
           }
+          saveSession();
         });
         el.blanksContainer.appendChild(details);
       });
     }
 
-    async function renderScaffoldResult(practice, providerUsed, modelUsed, elapsedSec) {
+    async function renderScaffoldResult(practice, providerUsed, modelUsed, elapsedSec, restored = null) {
       const { data, chapter, topics, demoOnly } = practice;
       abortAndResetCheck();
       abortAndResetTransfer();
       scaffoldEpoch += 1;
       activeBlankId = null;
       visitedBlanks.clear();
-      seenTransferIds.length = 0;
-      seenTransferTitles.length = 0;
+      useTransferScope(practice);
       currentPractice = practice;
+      practiceRound = typeof restored?.practiceRound === "string" && restored.practiceRound.length === 36
+        ? restored.practiceRound : crypto.randomUUID();
       el.stateResult.classList.remove("transfer-only-mode");
       el.blankLinkStatus.textContent = "点导图中的「思考空」，或直接在代码输入框内填写核心逻辑。";
       el.blankHintJump.classList.add("hidden");
       el.metaChapter.textContent = demoOnly ? "演示题 · 偶数求和" : `${chapter} · ${topics.join(" / ")}`;
-      el.metaLatency.textContent = `${elapsedSec.toFixed(1)}s`;
+      el.metaLatency.textContent = restored ? "" : `${elapsedSec.toFixed(1)}s`;
 
       const providerLabelMap = {
         primary: activePrimaryLabel || (modelUsed ? `primary · ${modelUsed}` : "primary"),
@@ -5533,6 +5832,9 @@
       renderBlanksAccordion(data.blanks);
 
       switchRightState("result");
+      // 还原答案必须在异步导图渲染前完成，避免覆盖学生刚刚输入的新答案。
+      if (restored) restoreSessionProgress(restored);
+      else saveSession();
       await renderFlowchartWithFallback(data.mermaid, data.fallback_steps);
     }
 
@@ -5579,7 +5881,8 @@
       }
 
       const selectedTopics = overrideInput?.topics || getSelectedTopicIds(chapter);
-      const sample = practiceSamples.find(item => item.chapter === chapter && item.problem === problem);
+      const samples = isMockMode ? practiceSamples.concat(offlineSamples) : practiceSamples;
+      const sample = samples.find(item => item.chapter === chapter && item.problem === problem);
       const hint = practiceTopicHint(sample, new Set(selectedTopics));
       if (hint) {
         showInputAlert(hint, "warn");
@@ -5596,6 +5899,9 @@
       const mySeq = ++scaffoldRequestSeq;
 
       currentPractice = makePracticeSnapshot(chapter, problem, selectedTopics);
+      // 主动提交允许开始新的练习；请求尚未返回时若其他标签页又有更新，则保护较新的记录。
+      try { lastSessionText = localStorage.getItem(STORAGE_KEY_SESSION); } catch {}
+      el.resumeSessionBtn.classList.add("hidden");
       showInputAlert("");
       setLoading(true);
       startLoadingTicker();
@@ -6099,6 +6405,7 @@
         el.healthText.textContent = "服务未连接";
       }
       renderQuickSamples();
+      renderOfflineSample();
     }
 
     el.apiConfigBtn.addEventListener("click", openApiModal);
@@ -6135,6 +6442,29 @@
       toggleSettingsPopover();
     });
     el.settingsCloseBtn.addEventListener("click", () => toggleSettingsPopover(false));
+    el.resumeSessionBtn.addEventListener("click", () => {
+      const next = [...blankInputsById.entries()].find(([, input]) => !input.value.trim());
+      if (next) selectPracticeBlank(next[0], false);
+      else (currentCheckResult ? el.checkFeedbackPanel : el.stateResult).scrollIntoView({ block: "center" });
+    });
+    el.clearSessionBtn.addEventListener("click", () => {
+      if (!window.confirm("清除上次练习的导图、答案、点评和换题记录？输入草稿和错题本会保留。")) return;
+      try {
+        if (localStorage.getItem(STORAGE_KEY_SESSION) !== lastSessionText) {
+          showToast("其他页面已更新或清除练习，请先刷新页面。");
+          return;
+        }
+        localStorage.removeItem(STORAGE_KEY_SESSION);
+        lastSessionText = null;
+      } catch {
+        showToast("清除失败，请检查浏览器存储设置。", "error");
+        return;
+      }
+      resetWorkbench();
+      switchRightState("empty");
+      toggleSettingsPopover(false);
+      showToast("已清除上次练习进度。", "info");
+    });
     el.glassToggleBtn.addEventListener("click", () => {
       const currentlyOn = el.glassToggleBtn.getAttribute("aria-checked") === "true";
       applyGlassPreference(!currentlyOn);
@@ -6207,6 +6537,7 @@
 
     el.checkBlanksBtn.addEventListener("click", handleCheckBlanks);
     el.resetBlanksBtn.addEventListener("click", () => {
+      practiceRound = crypto.randomUUID();
       abortAndResetCheck();
       blankAllInputsById.forEach((group) => {
         group.forEach((inp) => {
@@ -6215,6 +6546,7 @@
         });
       });
       updateBlankFillProgress();
+      saveSession();
       const sortedIds = Array.from(blankInputsById.keys()).sort((a, b) => a - b);
       if (sortedIds.length > 0) blankInputsById.get(sortedIds[0])?.focus();
     });
@@ -6393,10 +6725,11 @@
       return `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
     }
 
-    function makeMistakeKey(chapter, problem) {
-      const normChap = (chapter || "").trim().replace(/\s+/g, " ");
-      const normProb = (problem || "").trim().replace(/\s+/g, " ");
-      return `${normChap}::${normProb.length}::${hashTextPair(`${normChap}\0${normProb}`)}`;
+    const MAX_MISTAKES = 200;
+    const DAY_MS = 86400000;
+    function makeMistakeKey(chapter, problem, topics) {
+      const identity = [chapter.trim(), problem.trim(), [...new Set(topics)].sort()];
+      return hashTextPair(JSON.stringify(identity));
     }
 
     function clampMistakeCount(val) {
@@ -6406,53 +6739,44 @@
 
     function loadMistakeBook() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY_MISTAKES);
-        const parsed = raw ? JSON.parse(raw) : [];
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_MISTAKES) || "[]");
         if (!Array.isArray(parsed)) return [];
-        return parsed
-          .filter((e) => e && typeof e === "object" && !Array.isArray(e))
-          .map((e) => {
-            const chapter = typeof e.chapter === "string" ? e.chapter.trim() : "";
-            const problem = typeof e.problem === "string" ? e.problem.trim() : "";
-            if (!problem) return null;
-            const topics = Array.isArray(e.topics)
-              ? e.topics.filter((t) => typeof t === "string" && t.trim()).map((t) => t.trim())
-              : [];
-            const mistakeCount = clampMistakeCount(e.mistakeCount);
-            const mastered = Boolean(e.mastered);
-            const lastFeedback = typeof e.lastFeedback === "string" ? e.lastFeedback : "";
-            const lastCounterexample = typeof e.lastCounterexample === "string" ? e.lastCounterexample : "";
-            const lastUpdated = typeof e.lastUpdated === "string" ? e.lastUpdated : "";
-            const key = typeof e.key === "string" && e.key.trim()
-              ? e.key
-              : makeMistakeKey(chapter, problem);
-            return {
-              key,
-              chapter,
-              topics,
-              problem,
-              mistakeCount,
-              mastered,
-              lastFeedback,
-              lastCounterexample,
-              lastUpdated
-            };
-          })
-          .filter(Boolean);
+        const text = value => typeof value === "string" ? value.slice(0, 500) : "";
+        const entries = [];
+        for (const e of parsed) {
+          if (!e || typeof e !== "object") continue;
+          const chapter = text(e.chapter).trim();
+          const problem = text(e.problem).trim();
+          if (!problem) continue;
+          // v1 的记录只有题干、章节和最近一条反馈。沿用已有掌握标记，不虚构练习时间。
+          const topics = Array.isArray(e.topics) ? [...new Set(e.topics.map(text).filter(Boolean))] : [];
+          const mastered = e.mastered === true;
+          const lastFeedback = text(e.lastFeedback);
+          const lastCounterexample = text(e.lastCounterexample);
+          const lastUpdated = text(e.lastUpdated);
+          const history = Array.isArray(e.history) ? e.history.filter(h => h && typeof h === "object")
+            .slice(0, 3).map(h => ({ date: text(h.date), feedback: text(h.feedback), example: text(h.example) })) : [];
+          if (!history.length && lastFeedback) history.push({ date: "", feedback: lastFeedback, example: lastCounterexample });
+          const days = Array.isArray(e.days) ? e.days.filter(d => d && Number.isInteger(d.day) &&
+            Number.isInteger(d.pass) && d.pass >= 0 && Number.isInteger(d.fail) && d.fail >= 0).slice(-14) : [];
+          entries.push({
+            key: makeMistakeKey(chapter, problem, topics), chapter, problem, topics, mastered,
+            mistakeCount: clampMistakeCount(e.mistakeCount), lastFeedback, lastCounterexample, lastUpdated,
+            lastPassRound: text(e.lastPassRound), lastCheck: text(e.lastCheck), history, days
+          });
+        }
+        return entries;
       } catch {
         return [];
       }
     }
 
     function saveMistakeBook(entries) {
-      const list = Array.isArray(entries) ? entries : [];
-      const pendingEntries = list.filter((e) => e && !e.mastered);
-      const masteredEntries = list.filter((e) => e && e.mastered);
-      const trimmed = pendingEntries.length >= 60
-        ? pendingEntries.slice(0, 60)
-        : pendingEntries.concat(masteredEntries.slice(0, 60 - pendingEntries.length));
+      // 新近复习的排在前面，同等条件下优先保留尚待攻克、巩固的题目。
+      const trimmed = entries.filter(e => !e.mastered).concat(entries.filter(e => e.mastered)).slice(0, MAX_MISTAKES);
       try {
         localStorage.setItem(STORAGE_KEY_MISTAKES, JSON.stringify(trimmed));
+        if (entries.length > MAX_MISTAKES) showToast("错题本已满，已优先保留最近的未掌握题目。", "warn");
       } catch (err) {
         const isQuota = err && (err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED" || err.code === 22);
         showToast(
@@ -6477,53 +6801,72 @@
       }
     }
 
+    function localDay() {
+      const now = new Date();
+      return Math.floor((now.getTime() - now.getTimezoneOffset() * 60000) / DAY_MS);
+    }
+
     function recordMistakeFromCheck(chapter, problem, topics, checkData) {
       const cleanProblem = (problem || "").trim();
-      if (!cleanProblem || !checkData) return;
+      if (!cleanProblem || !checkData || checkData.incomplete || checkData.recordable === false) return;
       const entries = loadMistakeBook();
-      const key = makeMistakeKey(chapter, cleanProblem);
-      const idx = entries.findIndex((e) => e.key === key);
-      const nowStr = new Date().toLocaleString("zh-CN", { hour12: false });
-
+      const key = makeMistakeKey(chapter, cleanProblem, topics);
+      const idx = entries.findIndex(e => e.key === key);
+      if (idx < 0 && checkData.all_passed) return;
+      const entry = idx >= 0 ? entries.splice(idx, 1)[0] : {
+        key, chapter, problem: cleanProblem, topics: [...topics], mistakeCount: 0,
+        mastered: false, lastPassRound: "", history: [], days: []
+      };
+      // 同一轮重复点核查、刷新或恢复反馈，都不增加掌握次数。
+      const stamp = hashTextPair(JSON.stringify([practiceRound, collectBlankAnswers(), checkData.all_passed]));
+      if (entry.lastCheck === stamp || (checkData.all_passed && entry.lastPassRound === practiceRound)) return;
+      const today = localDay();
+      entry.days = entry.days.filter(d => d.day > today - 14 && d.day <= today);
+      let day = entry.days.find(d => d.day === today);
+      if (!day) {
+        day = { day: today, pass: 0, fail: 0 };
+        entry.days.push(day);
+      }
+      entry.lastCheck = stamp;
+      entry.lastUpdated = new Date().toLocaleString("zh-CN", { hour12: false });
       if (checkData.all_passed) {
-        if (idx >= 0) {
-          entries[idx].mastered = true;
-          entries[idx].lastUpdated = nowStr;
-          saveMistakeBook(entries);
-        }
-        return;
-      }
-
-      const items = Array.isArray(checkData.items) ? checkData.items : [];
-      const failedItem = items.find((it) => it && it.status === "retry")
-        || items.find((it) => it && it.status === "warn")
-        || null;
-      const feedbackText = failedItem ? `空 ${failedItem.id}：${failedItem.feedback || ""}` : (checkData.summary || "核查未通过");
-      const counterexample = failedItem ? (failedItem.counterexample || "") : "";
-
-      if (idx >= 0) {
-        entries[idx].mistakeCount = clampMistakeCount(clampMistakeCount(entries[idx].mistakeCount) + 1);
-        entries[idx].mastered = false;
-        entries[idx].topics = Array.isArray(topics) ? topics : [];
-        entries[idx].lastFeedback = feedbackText;
-        entries[idx].lastCounterexample = counterexample;
-        entries[idx].lastUpdated = nowStr;
-        const [moved] = entries.splice(idx, 1);
-        entries.unshift(moved);
+        day.pass++;
+        entry.mastered = entry.mastered || Boolean(entry.lastPassRound);
+        entry.lastPassRound = practiceRound;
       } else {
-        entries.unshift({
-          key,
-          chapter,
-          topics: Array.isArray(topics) ? topics : [],
-          problem: cleanProblem,
-          mistakeCount: 1,
-          mastered: false,
-          lastFeedback: feedbackText,
-          lastCounterexample: counterexample,
-          lastUpdated: nowStr
-        });
+        day.fail++;
+        entry.lastPassRound = "";
+        entry.mastered = false;
+        entry.mistakeCount = clampMistakeCount(entry.mistakeCount + 1);
+        const failed = (checkData.items || []).filter(it => it?.status === "retry");
+        entry.lastFeedback = (failed.map(it => `空 ${it.id}：${it.feedback}`).join(" · ") || checkData.summary || "待完善").slice(0, 500);
+        entry.lastCounterexample = (failed.find(it => it.counterexample)?.counterexample || "").slice(0, 500);
+        entry.history.unshift({ date: entry.lastUpdated, feedback: entry.lastFeedback, example: entry.lastCounterexample });
+        entry.history.length = Math.min(3, entry.history.length);
       }
-      saveMistakeBook(entries);
+      saveMistakeBook([entry, ...entries]);
+    }
+
+    function reviewSummary(entries) {
+      const today = localDay();
+      const weeks = [{ pass: 0, fail: 0 }, { pass: 0, fail: 0 }];
+      const counts = new Map();
+      for (const entry of entries) {
+        for (const day of entry.days) {
+          const week = weeks[Math.floor((today - day.day) / 7)];
+          if (week) { week.pass += day.pass; week.fail += day.fail; }
+        }
+        if (entry.mastered) continue;
+        // 统计关联范围，不把勾选的每个细则直接归因为错因。
+        for (const id of entry.topics) counts.set(id, (counts.get(id) || 0) + 1);
+      }
+      const labels = CHAPTERS.flatMap(c => c.topics);
+      const topics = [...counts].sort((a,b) => b[1] - a[1]).slice(0, 3).map(([id,n]) =>
+        `${labels.find(t => t.id === id)?.label || id}（${n} 题）`);
+      const week = w => `通过 ${w.pass} 次，未通过 ${w.fail} 次`;
+      const repeated = entries.filter(e => !e.mastered && e.mistakeCount > 1).length;
+      return `错题核查 · 近 7 天${week(weeks[0])}，此前 7 天${week(weeks[1])}。${repeated} 题重复出错且未掌握。`
+        + (topics.length ? ` 待复习题常涉及 ${topics.join("、")}。` : "");
     }
 
     function restorePracticeDraft(item, problem = item.problem) {
@@ -6554,7 +6897,10 @@
 
     function renderMistakeBookModal() {
       const entries = loadMistakeBook();
-      const pending = entries.filter((e) => !e.mastered);
+      const review = entries.filter(e => !e.mastered && e.lastPassRound);
+      const pending = entries.filter(e => !e.mastered && !e.lastPassRound);
+      el.mistakeFilterReview.setAttribute("aria-pressed", String(mistakeBookFilter === "review"));
+      el.mistakeReviewStats.textContent = entries.length ? reviewSummary(entries) : "";
       const mastered = entries.filter((e) => e.mastered);
 
       el.mistakeFilterPending.setAttribute("aria-pressed", String(mistakeBookFilter === "pending"));
@@ -6565,9 +6911,9 @@
         el.mistakeStatsSummary.textContent = "暂无错题记录 · 核查出错时会自动沉淀到这里";
         el.mistakeChapterStats.innerHTML = "";
       } else {
-        el.mistakeStatsSummary.textContent = `共 ${entries.length} 题 · 待攻克 ${pending.length} 题 · 已掌握 ${mastered.length} 题`;
+        el.mistakeStatsSummary.textContent = `共 ${entries.length} 题 · 待攻克 ${pending.length} 题 · 待巩固 ${review.length} 题 · 已掌握 ${mastered.length} 题`;
         const chapterMap = new Map();
-        pending.forEach((item) => {
+        pending.concat(review).forEach((item) => {
           const chapName = String(item.chapter || "").trim();
           if (!chapName) return;
           chapterMap.set(chapName, (chapterMap.get(chapName) || 0) + 1);
@@ -6589,12 +6935,7 @@
         }
       }
 
-      const shown = mistakeBookFilter === "pending"
-        ? pending
-        : mistakeBookFilter === "mastered"
-          ? mastered
-          : entries;
-
+      const shown = { pending, review, mastered, all: entries }[mistakeBookFilter];
       el.mistakeBookList.innerHTML = "";
       if (shown.length === 0) {
         el.mistakeBookList.innerHTML = '<div class="rounded-md border border-line1 bg-inset p-6 text-center text-sm text-fg3">当前筛选下暂无错题记录。</div>';
@@ -6607,6 +6948,8 @@
         const count = clampMistakeCount(item.mistakeCount);
         const statusBadge = item.mastered
           ? '<span class="check-status-badge" data-status="pass">已掌握</span>'
+          : item.lastPassRound
+          ? '<span class="check-status-badge" data-status="warn">待巩固 · 已通过一次</span>'
           : `<span class="check-status-badge" data-status="retry">待攻克 · 卡点 ${escapeHtml(count)} 次</span>`;
         const ceHtml = item.lastCounterexample
           ? `<div class="text-xs text-fg3 bg-inset border border-line1 rounded-sm px-2.5 py-1.5">反例提醒：${escapeHtml(item.lastCounterexample)}</div>`
@@ -6614,7 +6957,7 @@
         card.innerHTML = `
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="text-xs font-medium text-blank">${escapeHtml(item.chapter)}</span>
+              <span class="text-xs font-medium text-blank">${escapeHtml(item.chapter)} · ${escapeHtml(item.topics.join(" / "))}</span>
               ${statusBadge}
             </div>
             <span class="text-xs text-fg4">${escapeHtml(item.lastUpdated || "")}</span>
@@ -6622,6 +6965,10 @@
           <p class="text-sm text-fg1 leading-6">${escapeHtml(item.problem)}</p>
           <p class="text-xs text-fg2">${escapeHtml(item.lastFeedback || "")}</p>
           ${ceHtml}
+          ${item.history.length > 1 ? `<details class="mistake-history text-xs text-fg3">
+            <summary class="cursor-pointer">查看此前 ${item.history.length - 1} 次错因</summary>
+            ${item.history.slice(1).map(h => `<p class="mt-2 leading-5">${escapeHtml(h.date)} · ${escapeHtml(h.feedback)} ${escapeHtml(h.example)}</p>`).join("")}
+          </details>` : ""}
           <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
             <button type="button" class="mistake-del-btn lin-ghost-btn text-xs text-fg4 hover:text-err">移除</button>
             <div class="flex items-center gap-1.5">
@@ -6653,30 +7000,7 @@
             currentPractice.topics.length === draft.topics.length &&
             draft.topics.every(id => currentPractice.topics.includes(id))
           );
-          if (!isSameScaffold) {
-            abortScaffoldRequest();
-            abortAndResetCheck();
-            abortAndResetTransfer();
-            scaffoldEpoch += 1;
-            mermaidRenderSeq += 1;
-            rawSkeletonCode = "";
-            latestMermaidSvg = "";
-            latestFlowMeta = null;
-            currentPractice = draft;
-            activeBlankId = null;
-            totalBlankCount = 0;
-            visitedBlanks.clear();
-            codeRowsByBlank.clear();
-            blankInputsById.clear();
-            blankAllInputsById.clear();
-            hintsByBlank.clear();
-            seenTransferIds.length = 0;
-            seenTransferTitles.length = 0;
-            el.skeletonCodeTbody.innerHTML = "";
-            el.variablesGrid.innerHTML = "";
-            el.blanksContainer.innerHTML = "";
-            el.mermaidRenderBox.innerHTML = "";
-          }
+          if (!isSameScaffold) resetWorkbench(draft);
           el.stateResult.classList.toggle("transfer-only-mode", !isSameScaffold);
           switchRightState("result");
           handleLoadTransfer();
@@ -6687,6 +7011,9 @@
 
     function openMistakeModal() {
       toggleSettingsPopover(false);
+      const records = loadMistakeBook();
+      mistakeBookFilter = records.some(e => !e.mastered && !e.lastPassRound) ? "pending"
+        : records.some(e => !e.mastered) ? "review" : "all";
       renderMistakeBookModal();
       pushModal(el.mistakeBookModal, () => closeMistakeModal(), el.mistakeModalCloseBtn);
     }
@@ -6811,6 +7138,9 @@
           "",
           `- **总体结论**：${conclusion} — ${sanitizeMdProse(currentCheckResult.summary || "")}`,
         );
+        if (currentCheckResult.check_source === "ai-assisted") {
+          lines.push("- 核查依据为模型提供的候选表达式与本地静态比对。请用边界输入复核。");
+        }
         (currentCheckResult.items || []).forEach((it) => {
           const ce = it.counterexample ? `（反例：${sanitizeMdProse(it.counterexample)}）` : "";
           lines.push(`- **空 ${sanitizeMdProse(it.id)}** [${it.unassessed ? "待复核" : sanitizeMdProse(it.status)}]：${sanitizeMdProse(it.feedback || "")}${ce}`);
@@ -6849,6 +7179,7 @@
       if (e.target === el.mistakeBookModal) closeMistakeModal();
     });
     el.mistakeFilterPending?.addEventListener("click", () => { mistakeBookFilter = "pending"; renderMistakeBookModal(); });
+    el.mistakeFilterReview?.addEventListener("click", () => { mistakeBookFilter = "review"; renderMistakeBookModal(); });
     el.mistakeFilterAll?.addEventListener("click", () => { mistakeBookFilter = "all"; renderMistakeBookModal(); });
     el.mistakeFilterMastered?.addEventListener("click", () => { mistakeBookFilter = "mastered"; renderMistakeBookModal(); });
     el.mistakeClearBtn?.addEventListener("click", () => {
@@ -6881,7 +7212,9 @@
     loadChaptersFromServer();
     renderQuickSamples();
     loadPracticeSamples();
+    loadOfflineSamples();
     updateCharCounter();
+    restoreSession();
     checkHealth();
   </script>
 </body>

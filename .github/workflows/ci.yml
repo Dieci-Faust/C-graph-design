@@ -50,6 +50,8 @@ jobs:
           python scripts/verify_grading.py
           python scripts/verify_transfer.py
           python scripts/verify_runtime.py
+          python scripts/verify_offline.py
+          python scripts/verify_teaching.py
 
       - name: Require a real GCC syntax check
         shell: bash
@@ -103,6 +105,8 @@ jobs:
           python scripts/verify_grading.py
           python scripts/verify_transfer.py
           python scripts/verify_runtime.py
+          python scripts/verify_offline.py
+          python scripts/verify_teaching.py
 
       - name: Run quick offline mock benchmark smoke
         run: python scripts/benchmark_stability.py --suite quick --runs 1 --mock
@@ -123,6 +127,9 @@ jobs:
       - run: python scripts/verify_runtime.py
       - run: python scripts/verify_grading.py
       - run: python scripts/verify_transfer.py
+      - run: python scripts/verify_offline.py
+      - run: python scripts/verify_teaching.py
+      - run: python scripts/verify_windows_timeout.py --require-windows
       - run: python scripts/benchmark_stability.py --suite quick --runs 1 --mock
 
   browser:

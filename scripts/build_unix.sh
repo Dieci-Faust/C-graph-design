@@ -3,11 +3,11 @@
 # C语起手式（C-Scaffold）Linux / macOS 单文件可执行程序构建与打包脚本
 #
 # 用法：
-#   bash scripts/build_unix.sh [--version v0.7.2] [--skip-smoke] [--no-package]
+#   bash scripts/build_unix.sh [--version v0.7.3] [--skip-smoke] [--no-package]
 #
 # 产出（与 Windows 的 package_release.ps1 对齐）：
 #   dist/C-Scaffold                                            PyInstaller 单文件可执行程序
-#   dist/release-<Version>/C-Scaffold-<Version>-<platform>.tar.gz   便携完整包（11 个文件）
+#   dist/release-<Version>/C-Scaffold-<Version>-<platform>.tar.gz   便携完整包（含教学评测和路线图）
 #   dist/release-<Version>/C-Scaffold-<Version>-<platform>          独立可执行文件副本
 #   dist/release-<Version>/SHA256SUMS-<platform>.txt / RELEASE_NOTES-<platform>.md
 #
@@ -30,7 +30,7 @@ NO_PACKAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version)
-      [ $# -ge 2 ] || { echo "[ERROR] --version 需要一个值（如 v0.7.2）" >&2; exit 2; }
+      [ $# -ge 2 ] || { echo "[ERROR] --version 需要一个值（如 v0.7.3）" >&2; exit 2; }
       VERSION_ARG="$2"
       VERSION_SET=1
       shift 2
@@ -60,7 +60,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$VERSION_SET" -eq 1 ] && [ -z "$VERSION_ARG" ]; then
-  echo "[ERROR] --version 的值不能为空（示例：--version v0.7.2）" >&2
+  echo "[ERROR] --version 的值不能为空（示例：--version v0.7.3）" >&2
   exit 2
 fi
 
@@ -72,7 +72,7 @@ fi
 if [ "$VERSION_SET" -eq 1 ]; then
   REQ_VERSION="${VERSION_ARG#v}"
   if ! printf '%s' "$REQ_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-    echo "[ERROR] 版本号格式非法：$VERSION_ARG（示例：v0.7.2）" >&2
+    echo "[ERROR] 版本号格式非法：$VERSION_ARG（示例：v0.7.3）" >&2
     exit 1
   fi
   if [ "$REQ_VERSION" != "$APP_VERSION" ]; then
@@ -254,6 +254,15 @@ try:
     chapter_list = chapters.get("chapters") if isinstance(chapters, dict) else chapters
     check("/api/chapters returns 11 chapters", status == 200 and isinstance(chapter_list, list) and len(chapter_list) == 11, f"n={len(chapter_list) if isinstance(chapter_list, list) else '?'}")
 
+    status, _, data = get("/api/offline-exercises")
+    catalog = json.loads(data)
+    check("offline exercises cover all chapters", status == 200 and len({e["chapter"] for e in catalog}) == 11)
+    sample = next(e for e in catalog if e["exercise_id"] == "drill-seats")
+    status, body = post_json("/api/scaffold", {"chapter": sample["chapter"], "problem": sample["problem"],
+                                             "selected_topics": sample["required_topics"]})
+    check("offline drill scaffold", status == 200 and len(body.get("blanks", [])) >= 2
+          and "[空1:" in body["skeleton_code"] and "seats" in body["skeleton_code"])
+
     status, headers, body = get("/")
     html = body.decode("utf-8", errors="replace")
     csp = headers.get("Content-Security-Policy") or headers.get("content-security-policy") or ""
@@ -350,11 +359,15 @@ ARCHIVE_NAME="${STANDALONE_NAME}.tar.gz"
 STANDALONE_PATH="$RELEASE_DIR/$STANDALONE_NAME"
 ARCHIVE_PATH="$RELEASE_DIR/$ARCHIVE_NAME"
 
-mkdir -p "$BUNDLE_DIR/skills"
+mkdir -p "$BUNDLE_DIR/skills" "$BUNDLE_DIR/docs" "$BUNDLE_DIR/assets"
 cp "$BUILT_EXE" "$BUNDLE_DIR/C-Scaffold"
 chmod +x "$BUNDLE_DIR/C-Scaffold"
 cp "$ROOT_DIR/.env.example" "$BUNDLE_DIR/.env.example"
 cp "$ROOT_DIR/README.md" "$BUNDLE_DIR/README.md"
+for doc in roadmap.md teaching-evaluation.md preview.png; do
+  cp "$ROOT_DIR/docs/$doc" "$BUNDLE_DIR/docs/$doc"
+done
+cp "$ROOT_DIR/assets/app_icon.png" "$BUNDLE_DIR/assets/app_icon.png"
 cp "$ROOT_DIR/LICENSE" "$BUNDLE_DIR/LICENSE"
 cp "$ROOT_DIR/assets/mermaid.LICENSE.txt" "$BUNDLE_DIR/Mermaid-LICENSE.txt"
 cp "$ROOT_DIR/assets/tailwind.LICENSE.txt" "$BUNDLE_DIR/Tailwind-LICENSE.txt"
@@ -373,7 +386,9 @@ if [ "$SKIP_SMOKE" -eq 0 ]; then
   tar -xzf "$ARCHIVE_PATH" -C "$SMOKE_ROOT/extracted"
   EXTRACTED_BUNDLE="$SMOKE_ROOT/extracted/$BUNDLE_NAME"
   missing=0
-  for rel in "skills/SKILL.md" "skills/syllabus_rules.md" "skills/examples.md" "skills/check_and_transfer.md" ".env.example" "README.md" "LICENSE" "Mermaid-LICENSE.txt" "Tailwind-LICENSE.txt" "Highlight-LICENSE.txt"; do
+  for rel in "skills/SKILL.md" "skills/syllabus_rules.md" "skills/examples.md" "skills/check_and_transfer.md" \
+      ".env.example" "README.md" "docs/roadmap.md" "docs/teaching-evaluation.md" "docs/preview.png" "assets/app_icon.png" \
+      "LICENSE" "Mermaid-LICENSE.txt" "Tailwind-LICENSE.txt" "Highlight-LICENSE.txt"; do
     if [ ! -f "$EXTRACTED_BUNDLE/$rel" ]; then
       echo "[FAIL] 便携包缺少文件：$rel" >&2
       missing=1
@@ -430,7 +445,7 @@ else:
 
 notes = f"""## C语起手式（C-Scaffold）{version}（{platform_tag}）
 
-面向大一 C99 初学者的**「白话思路 → 思维脚手架」**桌面工作台发布版（Linux / macOS 单文件可执行程序，无需安装 Python 环境）。
+面向大一 C99 初学者的**「白话思路 → 思维脚手架」**桌面工作台。无需安装 Python。
 
 ### 下载说明（二选一）
 
@@ -443,11 +458,13 @@ notes = f"""## C语起手式（C-Scaffold）{version}（{platform_tag}）
 
 ### 本次更新
 
-- 修改、清空答案或切换练习后，旧核查结果会失效。重新选章只影响下一题，错题本和复盘使用当前练习的提交记录。
-- 修复浮点计算和内置练习的部分等价写法误判。模型漏评、无法判断的答案和通用离线演示不计入错题本。
-- 迁移练习包括 38 道课本题和 55 道明确标注的自编同步题。39 项细则每项均有至少两道独立练习，按所选范围轮换。
-- 启动器优先复用本安装目录下的同版本实例并记住避让后的端口。窄屏顶栏与导图会随窗口宽度调整。
-- 页面资源、内置卡点练习和本地题库可离线使用。自定义题目的生成与语义核查需要可用模型，可在「API 接入」中配置。
+- 离线模式新增 11 道按章练习。带入迁移题前可以看到本题能否离线核查。
+- 用同一浏览器配置和地址重开工作台，可继续最近一次练习，保留填写内容、有效点评和换题进度。在共用电脑上离开前，请分别清除练习、草稿和错题本。
+- 同范围连续练习优先推荐未见题。错题按章节、题目和所选细则分别记录，第一次订正通过后进入「待巩固」。
+- 智谱 `glm-4-flash` 生成的代码会检查关键空位。核查时由模型独立推断候选写法，工作台在本地比对。无法可靠判断时提示核查未完成，本次不计错。AI 迁移会拦截部分改变原题算法和难度的变式。
+- Windows 编译器探测和语法检查分别限时 3 秒和 5 秒。超时后回收本次任务及其派生进程。
+
+**教学提醒**　真实模型评测仍发现生成失败、判错和迁移题难度偏高的情况。请结合原题、测试输入和编译结果复核，不要依赖 AI 自动评分。样本和限制见便携包中的 `docs/teaching-evaluation.md`。
 
 ### 文件校验（SHA-256）
 
@@ -457,8 +474,8 @@ notes = f"""## C语起手式（C-Scaffold）{version}（{platform_tag}）
 ```
 """
 (release_dir / notes_name).write_text(notes, encoding="utf-8", newline="\n")
-if version != "v0.7.2":
-    print(f"[WARN] {notes_name} 模板仍为 v0.7.2 文案，请确认发布说明与 {version} 匹配", file=sys.stderr)
+if version != "v0.7.3":
+    print(f"[WARN] {notes_name} 模板仍为 v0.7.3 文案，请确认发布说明与 {version} 匹配", file=sys.stderr)
 print(f"[PASS] {sums_name} / {notes_name} 已生成：{release_dir}")
 PYNOTES
 

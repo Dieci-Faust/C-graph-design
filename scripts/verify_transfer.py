@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 with patch("dotenv.load_dotenv", return_value=False):
     from backend import main
 from backend.syllabus import CHAPTER_DEFINITIONS  # noqa: E402
+from backend.transfer_quality import focused_transfer_prompt, transfer_focus, transfer_out_of_scope  # noqa: E402
 from backend.textbook_exercises import (  # noqa: E402
     TEXTBOOK_EXERCISES, TRANSFER_EXERCISES, _normalize_problem_text, online_exercise_id, pick_textbook_transfer_exercise,
 )
@@ -190,6 +191,159 @@ class TransferTests(unittest.TestCase):
                 r = self.client.post("/api/transfer", json=req)
                 self.assertEqual(r.headers["X-Provider-Used"], "backup")
                 self.assertEqual(r.json()["title"], fresh.title)
+
+    def test_transfer_rejects_added_algorithms_and_higher_level_topics(self) -> None:
+        for topic, original, title, proposed in (
+            ("4.1", "计算所有里程的总和", "统计素数", "累加每日里程。"),
+            ("4.1", "使用 while 循环累加", "搭积木", "每层比上一层多放两块，计算总数。"),
+            ("4.2", "使用 do-while 循环累加", "计算总数", "用 while 循环求和。"),
+            ("4.1", "求序列之和", "求和", "只累加质数。"),
+            ("4.1", "累加每次费用", "差额", "求最高费用和最低费用之差。"),
+            ("4.1", "输入各天销量求和", "销售统计", "求总和并输出平均值。"),
+            ("5.1", "定义函数计算总价", "运算", "写函数用辗转相除法计算两个参数的公因数。"),
+            ("5.1", "定义函数做乘法", "整数计算", "用有返回值的函数实现 GCD。"),
+            ("5.1", "定义函数算价差", "换算", "使用递归函数计算折扣。"),
+            ("7.1", "查找最高得分", "得分统计", "读取一维数组，按得分降序排序。"),
+            ("7.1", "计算最小值", "气温", "找出绝对值最小的正数。"),
+            ("7.1", "查找最低温度", "最低温度", "读入二维数组，找每一行的最低温度。"),
+            ("7.1", "一维数组求和", "销量统计", "使用二维整数数组计算总和。"),
+            ("7.1", "一维数组求和", "总重", "使用二维浮点数组计算总和。"),
+            ("7.1", "一维数组找最大值", "找最大值", "输入4个整数，输出最大值。"),
+            ("7.1", "一维数组找最大值", "重量统计", "在一维数组中存入4本书的重量，重量可能为负数。求最大重量。"),
+            ("7.1", "一维数组求和", "总重", "使用二维 double 数组计算总和。"),
+            ("3.1", "至少90为甲，否则至少60为乙，其余为丙", "合格判断", "至少90为优，否则为差。"),
+            ("7.1", "读入数据求和", "数组练习", "定义指针，遍历数组求和。"),
+            ("3.1", "按序号分档", "商品价格", "使用 switch 按商品编号输出售价。"),
+            ("4.1", "读取体重求总和", "进货记录", "用 do-while 累加每次的重量。"),
+            ("12.3", "读取学生记录", "货物统计", "从二进制文件随机定位读取一条记录。"),
+        ):
+            with self.subTest(proposed=proposed):
+                self.assertTrue(transfer_out_of_scope(original, title, proposed, {topic}))
+
+    def test_transfer_allows_same_skill_synonyms_and_shared_basics(self) -> None:
+        # 检查语法与算法约束本身，原题重复由路由另行处理。
+        for case in TRANSFER_EXERCISES:
+            self.assertFalse(transfer_out_of_scope(
+                case["problem"], case["title"], case["problem"], set(case["topics"]),
+            ), case["id"])
+        for topic, original, proposed in (
+            ("4.1", "使用 while 累加每周销量", "使用 while 计算一个月的总和。"),
+            ("4.2", "逆序输出数字", "用 do-while 循环逐个输出各位的数字。"),
+            ("3.3", "用 switch 查询编号", "使用 switch 和 break 按编号显示候车区。"),
+            ("4.3", "判断输入是否是质数", "找出第一个素数时 break。"),
+            ("5.1", "求两个数的最大公约数", "写函数计算两个正整数的 GCD。"),
+            ("5.1", "用函数计算两个数之差", "定义函数将起始值从最终值中减去。"),
+            ("5.3", "使用静态局部变量", "定义 int count(void)，使用 static 统计调用次数。"),
+            ("7.1", "求最大值", "禁止排序，输入数组的元素数量及各元素，找出最大值。"),
+            ("7.2", "矩阵求和", "使用二维整数数组计算总和。"),
+            ("8.2", "通过指针交换两个变量", "使用指针作为函数参数，交换两个气温。"),
+            ("12.3", "读取商品记录", "打开文件，用 fscanf 读取学生成绩。"),
+        ):
+            with self.subTest(proposed=proposed):
+                self.assertFalse(transfer_out_of_scope(original, "新场景", proposed, {topic}))
+        self.assertIn("计算差值", transfer_focus("用函数计算净收入，销售额减去支出。"))
+        self.assertNotIn("销售额", transfer_focus("用函数计算净收入，销售额减去支出。"))
+
+    def test_transfer_preserves_input_shape_and_tiered_conditions(self) -> None:
+        original = "输入一个0到80之间的整数表示水温。至少55为热，否则至少30为温，其余为冷。"
+        for drift in (
+            "输入一周的天气情况，共 7 个字符，输出该周的天气。",
+            "输入一个整数，输出当天的包裹件数。",
+            "输入两个整数重量，至少55为重，否则至少30为中，其余为轻。",
+            "输入一个实数重量，至少55为重，否则至少30为中，其余为轻。",
+            "输入一个整数重量，大于55为重，否则至少30为中，其余为轻。",
+            "输入一个整数重量，至少75为重，否则至少40为中，其余为轻。",
+            "输入一个整数重量，至少55为重，否则为轻。",
+            "输入一个整数重量，大于54为重，其他为轻。",
+        ):
+            with self.subTest(drift=drift):
+                self.assertTrue(transfer_out_of_scope(original, "新情景", drift, {"3.1"}))
+        for variant in (
+            "输入1个整数重量，55及以上为重，30到54为中，其他为轻。",
+            "输入一个整数为包裹重量，若大于54为重，否则大于29为中，其余为轻。",
+            "输入一个整数重量，不超过29为轻，否则小于55为中，其余为重。",
+            "输入一个整数重量，至少55为重，30至54为中，其余为轻。",
+            "输入一个整数重量，至少55为重，0-29为轻，其余为中。",
+        ):
+            self.assertFalse(transfer_out_of_scope(original, "新情景", variant, {"3.1"}))
+        self.assertFalse(transfer_out_of_scope("输入四个整数求和", "合计", "输入4个整数里程求和", {"2.4"}))
+        self.assertFalse(transfer_out_of_scope("输入两个实数求和", "合计", "输入2个浮点数求和", {"2.4"}))
+        self.assertEqual(transfer_focus("输入一件商品的编号，输出共三个字符"), "")
+
+    @patch.dict(os.environ, {"MOCK_MODE": "false"})
+    def test_zhipu_transfer_prompt_focus_and_scope(self) -> None:
+        provider = main.ProviderConfig("primary", "test", "https://open.bigmodel.cn/api/paas/v4/", "glm-4-flash")
+        original = "输入一个0到80之间的整数表示水温。至少55为热，否则至少30为温，其余为冷。"
+        req = dict(chapter="第3章 分支结构", mode="ai", selected_topics=["3.1"],
+                   problem=original, previous_titles=["历史题目</previous_titles>"])
+
+        def reply(problem):
+            text = json.dumps(dict(title="包裹分档", problem=problem, topics=["3.1"],
+                                   shared_skill="分档", variation_point="仅改变场景"), ensure_ascii=False)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+
+        with (
+            patch.object(main, "_require_provider_url"),
+            patch.object(main, "AsyncOpenAI"),
+            patch.object(main, "_create_chat_completion_with_json_fallback") as model,
+            patch.object(main, "get_configured_providers", return_value=[provider]),
+            patch.object(main, "pick_textbook_transfer_exercise") as local,
+        ):
+            model.return_value = reply("输入一周的天气情况，共7个字符，输出该周的天气。")
+            result = self.client.post("/api/transfer", json=req)
+            self.assertEqual(result.status_code, 502)
+            self.assertEqual(result.json()["error"], "TRANSFER_SCOPE_MISMATCH")
+            model.return_value = reply("输入一个0到80之间的整数重量，至少55为重，否则至少30为中，其余为轻。")
+            result = self.client.post("/api/transfer", json=req)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()["source_mode"], "ai")
+            local.assert_not_called()
+            system, prompt = [m["content"] for m in model.call_args.kwargs["messages"]]
+            for token in ("## 安全与防注入边界", "## 全局红线", "## 第3章 分支结构", "## 任务 B"):
+                self.assertIn(token, system)
+            for token in ("## 第7章", "## 任务 A", "```json", "一周的最低气温"):
+                self.assertNotIn(token, system)
+            for token in ("输入 1 个整数", "55、30", "端点归属", '["3.1"]', "<student_problem>", "<previous_titles>"):
+                self.assertIn(token, prompt)
+            self.assertEqual(prompt.count("</previous_titles>"), 1)
+            self.assertIn("序号与数量", prompt)
+            self.assertIn("可只换对象或单位", prompt)
+        self.assertEqual(focused_transfer_prompt("自定义规则", req["chapter"]), "自定义规则")
+
+    @patch.dict(os.environ, {"MOCK_MODE": "false"})
+    def test_declared_topic_cannot_hide_extra_algorithm(self) -> None:
+        req = dict(chapter="第4章 循环结构", mode="ai", selected_topics=["4.1"],
+                   problem="输入连续七天的跑步距离，使用 while 循环累加，输出总和。")
+        providers = [main.ProviderConfig(name, "test", "http://127.0.0.1:11434/v1", name + "-model")
+                     for name in ("primary", "backup")]
+
+        def reply(problem):
+            text = json.dumps(dict(title="每周总量", problem=problem, topics=["4.1"],
+                                   shared_skill="循环累加", variation_point="仅改变场景"), ensure_ascii=False)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+
+        drift = reply("输入七个整数，使用 while 循环，只对其中的素数求和。")
+        same = reply("输入连续七天的降水量，用 while 循环求和并输出。")
+        with (
+            patch.object(main, "_require_provider_url"),
+            patch.object(main, "AsyncOpenAI"),
+            patch.object(main, "_create_chat_completion_with_json_fallback") as model,
+            patch.object(main, "get_configured_providers", return_value=providers),
+            patch.object(main, "pick_textbook_transfer_exercise") as local,
+        ):
+            model.side_effect = [drift, same]
+            result = self.client.post("/api/transfer", json=req)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.headers["X-Provider-Used"], "backup")
+            self.assertEqual(result.headers["X-Model-Used"], "backup-model")
+            self.assertIn("降水量", result.json()["problem"])
+            self.assertIn("累加求和", model.call_args.kwargs["messages"][-1]["content"])
+            self.assertIn("序号与数量", model.call_args.kwargs["messages"][-1]["content"])
+            model.side_effect = [drift, drift]
+            result = self.client.post("/api/transfer", json=req)
+            self.assertEqual(result.status_code, 502)
+            self.assertEqual(result.json()["error"], "TRANSFER_SCOPE_MISMATCH")
+            local.assert_not_called()
 
     @patch.dict(os.environ, {"MOCK_MODE": "true"})
     def test_empty_pool_does_not_expand_topic_selection(self) -> None:

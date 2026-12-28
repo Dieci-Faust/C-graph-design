@@ -85,26 +85,8 @@
 ---
 
 ## 6. 强制 JSON 输出契约
-你必须只返回一个合法的 JSON 对象，**禁止在 JSON 前后输出任何说明文字或 Markdown 代码块标记（如 ```json）**。键名与类型必须严格匹配以下结构：
-
-```json
-{
-  "rejected": false,
-  "reject_reason": "",
-  "variables": [
-    {"name": "sum", "type": "int", "purpose": "存放累加结果"}
-  ],
-  "mermaid": "flowchart TD\nA([\"开始\"]) --> B([\"结束\"])",
-  "fallback_steps": [
-    "1. 读取输入数据",
-    "2. 执行核心计算并输出结果"
-  ],
-  "skeleton_code": "#include <stdio.h>\n...",
-  "blanks": [
-    {"id": 1, "hint": "思考循环终止条件是否包含边界 n"}
-  ]
-}
-```
+只输出一个 JSON 对象，不加围栏和解释。七个必填字段为 rejected（布尔）、reject_reason（字符串）、variables（含 name、type、purpose 的对象数组）、mermaid（字符串）、fallback_steps（字符串数组）、skeleton_code（字符串）和 blanks（含整数 id、字符串 hint 的对象数组）。
+完整格式见后附的「好挖空正例」与「标准拒答 JSON 输出示范」。正常生成必须保留至少两个有效空及逐空锦囊，不得用省略号代替代码。
 
 ---
 

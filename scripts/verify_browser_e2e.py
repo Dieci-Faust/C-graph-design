@@ -43,6 +43,7 @@ REPO = Path(__file__).resolve().parent.parent
 os.chdir(REPO)
 sys.path.insert(0, str(REPO))
 from backend import main as app_module  # noqa: E402
+from backend.textbook_exercises import TRANSFER_EXERCISES  # noqa: E402
 
 EXPECTED_APP_VERSION = app_module.APP_VERSION
 
@@ -332,7 +333,7 @@ try:
             "error" not in source_ok.lower() and "语法体检" not in source_ok,
             f"badge={source_ok!r}",
         )
-    check("mistake entry marked mastered (badge hidden)", not mistake_badge.is_visible(), f"vis={mistake_badge.is_visible()}")
+    check("first correction stays on the review list", mistake_badge.is_visible() and mistake_badge.inner_text() == "1")
 
     # --- transfer panel auto-loads after pass ---
     page.wait_for_selector("#transfer-content:not(.hidden)", timeout=15000)
@@ -381,13 +382,31 @@ try:
     page.wait_for_timeout(200)
     cards_all = page.locator("#mistake-book-list > div").count()
     stats = page.locator("#mistake-stats-summary").inner_text()
-    page.locator("#mistake-filter-mastered").click()
-    page.wait_for_timeout(200)
-    cards_mastered = page.locator("#mistake-book-list > div").count()
-    check("mistake book modal lists mastered entry", cards_all == 1 and cards_mastered == 1 and "已掌握 1" in stats, f"all={cards_all} mastered={cards_mastered} stats={stats!r}")
+    page.locator("#mistake-filter-review").click()
+    check("mistake book distinguishes a correction from mastery",
+          cards_all == 1 and "待巩固 1" in stats and "已掌握 0" in stats
+          and "已通过一次" in page.locator("#mistake-book-list").inner_text()
+          and "近 7 天" in page.locator("#mistake-review-stats").inner_text())
     page.locator("#mistake-modal-close-btn").click()
     page.wait_for_timeout(300)
     check("mistake book modal closes", page.locator("#mistake-book-modal").is_hidden(), "")
+
+    with page.expect_response("**/api/check"):
+        page.locator("#check-blanks-btn").click()
+    page.locator("#check-overall-badge", has_text="全部核查通过").wait_for()
+    check("repeating a submission cannot earn mastery", mistake_badge.is_visible())
+    page.locator("#reset-blanks-btn").click()
+    fill_even()
+    with page.expect_response("**/api/check"):
+        page.locator("#check-blanks-btn").click()
+    page.locator("#check-overall-badge", has_text="全部核查通过").wait_for()
+    page.locator("#transfer-content").wait_for()
+    page.locator("#mistake-book-btn").click()
+    page.locator("#mistake-filter-mastered").click()
+    check("independent retry reaches mastery", not mistake_badge.is_visible()
+          and "已掌握 1" in page.locator("#mistake-stats-summary").inner_text()
+          and page.locator("#mistake-book-list .mistake-retry-btn").count() == 1)
+    page.locator("#mistake-modal-close-btn").click()
 
     # --- apply transfer -> new scaffold submission ---
     def norm_ws(t: str) -> str:
@@ -505,6 +524,205 @@ try:
     page.wait_for_selector("#state-result:not(.hidden)")
     check("enabling the requested topic restores offline practice",
           local.value.headers.get("x-provider-used") == "practice" and page.locator("#demo-only-banner").is_hidden())
+
+    # --- 续练：重启不触发生成、批改或迁移，草稿及错题本独立 ---
+    def stored_book() -> str:
+        return page.evaluate("localStorage.getItem('c_scaffold_mistake_book_v1')")
+
+    def resume_workbench() -> bool:
+        book, start = stored_book(), len(all_requests)
+        page.reload(wait_until="networkidle")
+        page.locator("#resume-session-btn").wait_for()
+        page.locator("#mermaid-render-box svg").wait_for()
+        return stored_book() == book and not any(
+            url.endswith(("/api/scaffold", "/api/check", "/api/transfer")) for url in all_requests[start:]
+        )
+
+    page.locator("#chapter-list button", has_text="第2章").click()
+    page.locator("#offline-samples button", has_text="座位").click()
+    with page.expect_response("**/api/scaffold") as seats:
+        page.locator("#submit-btn").click()
+    page.locator("#mermaid-render-box svg").wait_for()
+    check("offline chapter shortcut loads a dedicated scaffold",
+          seats.value.headers.get("x-provider-used") == "practice"
+          and "seats" in seats.value.json()["skeleton_code"] and page.locator("#demo-only-banner").is_hidden())
+    blank_inputs.first.fill("row < n ")
+    page.locator("#scaffold-hint-1 summary").click()
+    page.locator("#problem-input").fill("另一篇草稿，尚未提交。")
+    new_draft = saved_input()
+    restored = resume_workbench()
+    page.locator("#resume-session-btn").click()
+    check("resume partial exercise independently of a new draft and jump to next blank",
+          restored and saved_input() == new_draft and context_hint.is_visible()
+          and blank_inputs.first.input_value() == "row < n "
+          and blank_inputs.nth(1).evaluate("input => document.activeElement === input")
+          and page.locator("#scaffold-hint-1[open]").count() == 1)
+    blank_inputs.nth(1).fill("total + seats")
+    blank_inputs.nth(2).fill("seats + 2")
+    page.locator("#check-blanks-btn").click()
+    page.locator("#check-overall-badge[data-status=retry]").wait_for()
+    before_feedback = page.locator("#check-items-list").inner_text()
+    check("reopening a failed check keeps its feedback without recording twice", resume_workbench()
+          and page.locator("#check-feedback-panel").is_visible()
+          and page.locator("#check-items-list").inner_text() == before_feedback)
+    blank_inputs.first.fill("row <= n")
+    check("reopening after editing does not restore stale grades", resume_workbench()
+          and page.locator("#check-feedback-panel").is_hidden() and blank_inputs.first.input_value() == "row <= n")
+    page.locator("#check-blanks-btn").click()
+    page.locator("#transfer-content").wait_for()
+    first_recommendation = page.locator("#transfer-problem").inner_text()
+    check("resume passed exercise and automatic transfer without another request", resume_workbench()
+          and "全部核查通过" in page.locator("#check-overall-badge").inner_text()
+          and page.locator("#transfer-problem").inner_text() == first_recommendation)
+    # 模拟已保存的混合来源，仅测恢复展示和复盘，不连接真实模型。
+    page.evaluate("""() => {
+      const key = 'c_scaffold_session_v1';
+      const saved = JSON.parse(localStorage.getItem(key));
+      saved.check.result.check_source = 'ai-assisted';
+      localStorage.setItem(key, JSON.stringify(saved));
+    }""")
+    check("restored assisted check shows its actual source", resume_workbench()
+          and "AI 参考 · 本地比对" in page.locator("#check-source-badge").inner_text())
+    with page.expect_download() as assisted_review:
+        page.locator("#export-review-btn").click()
+    assisted_text = Path(assisted_review.value.path()).read_text(encoding="utf-8")
+    check("export discloses the assisted check", "本地静态比对" in assisted_text)
+    page.evaluate("""() => {
+      const key = 'c_scaffold_session_v1';
+      const copy = JSON.parse(localStorage.getItem(key));
+      copy.answers["1"] = "row < n";
+      localStorage.setItem(key, JSON.stringify(copy));
+    }""")
+    check("discard mismatched saved verdict and automatic suggestion", resume_workbench()
+          and blank_inputs.first.input_value() == "row < n" and page.locator("#check-feedback-panel").is_hidden()
+          and page.locator("#transfer-content").is_hidden())
+    blank_inputs.first.fill("row <= n")
+    page.locator("#check-blanks-btn").click()
+    page.locator("#transfer-content").wait_for()
+    page.locator("#reset-blanks-btn").click()
+    check("reset invalidates saved verdict and automatic transfer", resume_workbench()
+          and all(not blank_inputs.nth(i).input_value() for i in range(3))
+          and page.locator("#check-feedback-panel").is_hidden() and page.locator("#transfer-content").is_hidden())
+
+    # 整章练习连续带入首推题。原先会在上三角矩阵和矩阵行和之间来回重复。
+    page.locator("#chapter-list button", has_text="第7章").click()
+    matrix = next(ex for ex in TRANSFER_EXERCISES if ex["id"] == "tb-7-3")
+    chapter_pool = {ex["id"] for ex in TRANSFER_EXERCISES if ex["chapter"] == matrix["chapter"]}
+    page.locator("#problem-input").fill(matrix["problem"])
+    page.locator("#submit-btn").click()
+    page.locator("#demo-only-banner").wait_for()
+    visited = [matrix["id"]]
+    supported = set()
+    compatible = True
+    for step in range(len(chapter_pool)):
+        with page.expect_response("**/api/transfer") as suggestion:
+            page.locator("#stepper-step-5").click()
+        page.locator("#transfer-content").wait_for()
+        card = suggestion.value.json()
+        expected_history = visited if step else []
+        compatible &= (card["original_exercise_id"] == visited[-1]
+                       and suggestion.value.request.post_data_json["exclude_ids"] == expected_history)
+        if step == 0:
+            compatible &= resume_workbench()
+        supported.add(card["offline_gradable"])
+        hint = page.locator("#transfer-default-hint").inner_text()
+        compatible &= ("可离线" in hint if card["offline_gradable"] else "不批改本题" in hint)
+        visited.append(card["exercise_id"])
+        with page.expect_response("**/api/scaffold") as brought:
+            page.locator("#transfer-apply-btn").click()
+        page.locator("#mermaid-render-box svg").wait_for()
+        compatible &= ((brought.value.headers.get("x-provider-used") == "practice") == card["offline_gradable"])
+        if step == 0:
+            compatible &= resume_workbench()
+    check("transfer history survives apply/reload and rotates through the full chapter before review",
+          set(visited[:-1]) == chapter_pool and visited[-1] == visited[0], repr(visited))
+    check("offline transfer labels match the applied exercise; scope resets when switching chapters",
+          compatible and supported == {False, True})
+
+    page.locator('[data-topic-id="7.1"]').click()
+    with page.expect_response("**/api/scaffold"):
+        page.locator("#submit-btn").click()
+    page.locator("#mermaid-render-box svg").wait_for()
+    with page.expect_response("**/api/transfer") as narrower:
+        page.locator("#stepper-step-5").click()
+    page.locator("#transfer-content").wait_for()
+    check("narrowing the topic selection starts new transfer history",
+          narrower.value.request.post_data_json["exclude_ids"] == []
+          and "7.1" not in narrower.value.request.post_data_json["selected_topics"])
+    page.evaluate("""() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, data) {
+        if (key === 'c_scaffold_session_v1') {
+          Storage.prototype.setItem = set;
+          throw new DOMException('test', 'QuotaExceededError');
+        }
+        return set.call(this, key, data);
+      };
+    }""")
+    blank_inputs.first.fill("partial")
+    check("storage quota error is visible and does not leave stale progress",
+          "未保存" in page.locator("#session-status").inner_text()
+          and page.evaluate("localStorage.getItem('c_scaffold_session_v1')") is None
+          and blank_inputs.first.input_value() == "partial")
+    blank_inputs.first.fill("restored")
+    check("saving resumes after quota recovers", resume_workbench() and blank_inputs.first.input_value() == "restored")
+
+    stale = context.new_page()
+    stale.on("pageerror", lambda e: page_errors.append(str(e)))
+    stale.goto(BASE + "/", wait_until="networkidle")
+    stale.locator("#resume-session-btn").wait_for()
+    blank_inputs.first.fill("newer")
+    stale.locator("#scaffold-hint-1 summary").click()
+    stale.locator("#session-status", has_text="暂停自动保存").wait_for()
+    stale.locator("#skeleton-code-tbody .blank-inline-input").first.fill("older")
+    check("stale tabs cannot replace a newer answer",
+          page.evaluate("JSON.parse(localStorage.getItem('c_scaffold_session_v1')).answers['1']") == "newer")
+    stale_requests = []
+    stale.on("request", lambda req: stale_requests.append(req.url))
+    before_stale_check = stored_book()
+    stale.locator("#check-blanks-btn").click()
+    stale.locator("#app-toast", has_text="未记录本次核查").wait_for()
+    check("stale tabs cannot change mastery or submit an old answer",
+          not any(url.endswith("/api/check") for url in stale_requests) and stored_book() == before_stale_check)
+
+    # 清除进度不删除草稿或错题；损坏的本地进度不妨碍启动。
+    pristine, book = saved_input(), stored_book()
+    page.locator("#settings-btn").click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#clear-session-btn").click()
+    stale.locator("#skeleton-code-tbody .blank-inline-input").first.fill("outdated")
+    check("stale tabs cannot bring back a cleared session",
+          stale.evaluate("localStorage.getItem('c_scaffold_session_v1')") is None)
+    stale.close()
+    page.reload(wait_until="networkidle")
+    check("clear exercise only", page.locator("#state-empty").is_visible()
+          and page.locator("#resume-session-btn").is_hidden() and saved_input() == pristine and stored_book() == book
+          and page.evaluate("localStorage.getItem('c_scaffold_session_v1')") is None)
+    page.evaluate("localStorage.setItem('c_scaffold_session_v1', '{')")
+    page.reload(wait_until="networkidle")
+    check("invalid saved exercise ignored", page.locator("#state-empty").is_visible()
+          and saved_input() == pristine and stored_book() == book
+          and page.evaluate("localStorage.getItem('c_scaffold_session_v1')") is None)
+
+    # 旧记录按真实章节、细则重建索引。这里使用一次性浏览器配置，不接触个人数据。
+    result = page.evaluate("""() => {
+      const entry = {chapter: "第4章 循环结构", problem: "同题复习", key: "old", topics: ["4.1"],
+        mastered: true, mistakeCount: 3, lastFeedback: "此前反馈"};
+      localStorage.setItem(STORAGE_KEY_MISTAKES, JSON.stringify([entry]));
+      const old = loadMistakeBook()[0];
+      const failed = {all_passed:false, items:[{id:1,status:"retry",feedback:"边界"}]};
+      recordMistakeFromCheck(entry.chapter, entry.problem, ["4.2","4.1"], failed);
+      practiceRound = crypto.randomUUID();
+      recordMistakeFromCheck(entry.chapter, entry.problem, ["4.1","4.2"], failed);
+      const saved = loadMistakeBook();
+      const many = Array.from({length:201}, (_, n) => ({...entry, problem:String(n),mastered:n < 200}));
+      saveMistakeBook(many);
+      const trimmed = loadMistakeBook();
+      return [old.mastered,old.history[0].feedback,saved.length,saved[0].mistakeCount,
+              saved[0].history.length,saved[1].mastered,trimmed.length,trimmed[0].problem];
+    }""")
+    check("legacy review entries, independent topic sets, feedback history and capacity",
+          result == [True, "此前反馈", 2, 2, 2, True, 200, "200"], str(result))
 
     # --- network hygiene ---
     check("no external network requests (zero-CDN)", len(external_reqs) == 0, f"external={external_reqs[:5]} total_reqs={len(all_requests)}")

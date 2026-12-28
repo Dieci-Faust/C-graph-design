@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # C语起手式（C-Scaffold）Release 一键构建与校验脚本
 # 用法（PowerShell）：
-#   .\scripts\package_release.ps1 -Version "v0.7.2"
+#   .\scripts\package_release.ps1 -Version "v0.7.3"
 # 产出（位于 dist\release-<Version>\）：
 #   1. C-Scaffold-<Version>-windows-x64.zip  (便携完整包：含 C语起手式.exe、skills/、.env.example、README、LICENSE)
 #   2. C-Scaffold-<Version>-windows-x64.exe  (单文件绿色版，纯 ASCII 文件名适配 GitHub Releases)
@@ -10,7 +10,7 @@
 # ============================================================================
 
 param(
-    [string]$Version = "v0.7.2",
+    [string]$Version = "v0.7.3",
     [switch]$SkipBuild
 )
 
@@ -124,7 +124,7 @@ function Invoke-SmokeCheckWithRetry {
         $proc = $null
         try {
             $proc = Start-Process -FilePath $ExePath -ArgumentList @("--port", "$port", "--no-browser") -WorkingDirectory $WorkingDir -PassThru -WindowStyle Hidden
-            & $Python -X utf8 $SmokePyPath "$port" "$ExpectedVersion" "$WorkingDir"
+            & $Python -X utf8 $SmokePyPath "$port" "$ExpectedVersion" "$WorkingDir" "$RootDir"
             $lastExit = $LASTEXITCODE
             if ($lastExit -eq 0) {
                 return
@@ -170,16 +170,19 @@ if ($AppVersion -ne $ExpectedVersion) {
 Write-Host "[PASS] 版本号预检一致：APP_VERSION=$AppVersion" -ForegroundColor Green
 
 # Step 1: 离线契约、防泄密与全链路稳定性门禁
-Write-Host "`n[1/5] 运行离线契约、稳定性、判题、迁移与运行环境校验..." -ForegroundColor Cyan
+Write-Host "`n[1/5] 运行七组离线回归与 Windows 编译器超时专项..." -ForegroundColor Cyan
 & $Python -X utf8 (Join-Path $RootDir "scripts\verify_v05.py")
 if ($LASTEXITCODE -ne 0) { throw "verify_v05.py 校验失败，终止打包。" }
 & $Python -X utf8 (Join-Path $RootDir "scripts\verify_stability.py")
 if ($LASTEXITCODE -ne 0) { throw "verify_stability.py 稳定性门禁失败，终止打包。" }
 
-foreach ($testScript in @("verify_grading.py", "verify_transfer.py", "verify_runtime.py")) {
+foreach ($testScript in @("verify_grading.py", "verify_transfer.py", "verify_runtime.py", "verify_offline.py", "verify_teaching.py")) {
     & $Python -X utf8 (Join-Path $RootDir "scripts\$testScript")
     if ($LASTEXITCODE -ne 0) { throw "$testScript 校验失败，终止打包。" }
 }
+
+& $Python -X utf8 (Join-Path $RootDir "scripts\verify_windows_timeout.py") --require-windows
+if ($LASTEXITCODE -ne 0) { throw "Windows 编译器进程回收校验失败，终止打包。" }
 
 # Step 2: 打包最新 C语起手式.exe
 if (-not $SkipBuild) {
@@ -205,6 +208,7 @@ Copy-Item -Force $BuiltExe $SmokeExe
 $SmokePy = Join-Path $SmokeDir "smoke_check.py"
 $SmokeCode = @'
 import hashlib, json, os, sys, time, urllib.request
+from pathlib import Path
 
 port = sys.argv[1]
 expected_version = sys.argv[2]
@@ -213,7 +217,8 @@ opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 ready = False
 health = {}
-for _ in range(50):
+deadline = time.monotonic() + 90
+while time.monotonic() < deadline:
     time.sleep(0.25)
     try:
         with opener.open(f"{base}/api/health", timeout=2) as resp:
@@ -225,7 +230,7 @@ for _ in range(50):
         pass
 
 if not ready:
-    raise SystemExit("Smoke test failed: server did not become ready within 12.5s")
+    raise SystemExit("Smoke test failed: server did not become ready within 90s")
 
 installation = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(sys.argv[3])))).hexdigest()[:24]
 assert health.get("installation_id") == installation and health.get("mock_mode") is True, "Unexpected smoke server"
@@ -236,14 +241,30 @@ with opener.open(f"{base}/", timeout=3) as resp:
     assert resp.status == 200 and "font-synthesis" in html and "api-config-btn" in html and "C语起手式" in html, "Bundled frontend check failed"
     assert "/assets/mermaid.min.js" in html, "Frontend must use the bundled diagram library"
 
+with opener.open(f"{base}/api/offline-exercises", timeout=3) as resp:
+    catalog = json.load(resp)
+    assert len({item["chapter"] for item in catalog}) == 11, "Missing offline exercises"
+sample = catalog[0]
+task = dict(chapter=sample["chapter"], problem=sample["problem"], selected_topics=sample["required_topics"])
+req = urllib.request.Request(f"{base}/api/scaffold", data=json.dumps(task).encode(), headers={"Content-Type": "application/json"})
+with opener.open(req, timeout=5) as resp:
+    assert resp.headers.get("X-Provider-Used") == "practice" and len(json.load(resp)["blanks"]) >= 2, "Offline drill missing"
+
 for asset_path, min_bytes in (
     ("/assets/mermaid.min.js", 50_000),
     ("/assets/tailwind.min.js", 100_000),
     ("/assets/highlight.min.js", 50_000),
 ):
-    with opener.open(f"{base}{asset_path}", timeout=5) as resp:
+    # 单文件程序首次读取大体积导图库可能较慢。只为该资源预留冷读时间。
+    started = time.monotonic()
+    timeout = 30 if asset_path == "/assets/mermaid.min.js" else 5
+    with opener.open(f"{base}{asset_path}", timeout=timeout) as resp:
         data_bytes = resp.read()
         assert resp.status == 200 and resp.headers.get_content_type() == "text/javascript" and len(data_bytes) >= min_bytes, f"Bundled asset invalid: {asset_path}"
+    elapsed = time.monotonic() - started
+    expected = Path(sys.argv[4], asset_path.lstrip("/")).read_bytes()
+    assert data_bytes == expected, f"Bundled asset differs from source: {asset_path}"
+    print(f"[PASS] {asset_path} matches source ({len(data_bytes)} bytes, {elapsed:.2f}s)")
 
 for icon_path in ("/assets/app_icon.png", "/favicon.ico"):
     with opener.open(f"{base}{icon_path}", timeout=3) as resp:
@@ -280,7 +301,8 @@ check_req = urllib.request.Request(
     headers={"Content-Type": "application/json; charset=utf-8"},
     method="POST",
 )
-with opener.open(check_req, timeout=5) as resp:
+# 编译器首次探测和语法核查各有独立时限，给进程回收预留时间。
+with opener.open(check_req, timeout=15) as resp:
     chk = json.loads(resp.read().decode("utf-8"))
     assert resp.status == 200 and chk.get("all_passed") is True, f"Unexpected check response: {chk}"
 
@@ -354,6 +376,10 @@ items = [
     (built_exe, f"{folder}/C语起手式.exe"),
     (root / ".env.example", f"{folder}/.env.example"),
     (root / "README.md", f"{folder}/README.md"),
+    (root / "docs" / "roadmap.md", f"{folder}/docs/roadmap.md"),
+    (root / "docs" / "teaching-evaluation.md", f"{folder}/docs/teaching-evaluation.md"),
+    (root / "docs" / "preview.png", f"{folder}/docs/preview.png"),
+    (root / "assets" / "app_icon.png", f"{folder}/assets/app_icon.png"),
     (root / "LICENSE", f"{folder}/LICENSE"),
     (root / "assets" / "mermaid.LICENSE.txt", f"{folder}/Mermaid-LICENSE.txt"),
     (root / "assets" / "tailwind.LICENSE.txt", f"{folder}/Tailwind-LICENSE.txt"),
@@ -397,6 +423,9 @@ with zipfile.ZipFile(sys.argv[1]) as zf:
     $ZipSmokeExe = Join-Path $ZipBundleDir "C语起手式.exe"
     $ZipSmokePy = Join-Path $ZipSmokeRoot "smoke_check.py"
     [System.IO.File]::WriteAllText($ZipSmokePy, $SmokeCode, $Utf8NoBom)
+    foreach ($doc in @("README.md", "docs/roadmap.md", "docs/teaching-evaluation.md", "docs/preview.png", "assets/app_icon.png")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $ZipBundleDir $doc) -PathType Leaf)) { throw "便携 ZIP 缺少文档或图片：$doc" }
+    }
     foreach ($reqSkill in @("SKILL.md", "syllabus_rules.md", "examples.md", "check_and_transfer.md")) {
         $skillPath = Join-Path $ZipBundleDir "skills\$reqSkill"
         if (-not (Test-Path $skillPath)) { throw "便携 ZIP 缺少规则文件：$reqSkill" }
@@ -427,7 +456,7 @@ $ZipMB = [math]::Round((Get-Item $ZipPath).Length / 1MB, 1)
 $NotesTemplate = @'
 ## C语起手式（C-Scaffold）__VERSION__
 
-面向 C99 初学者的桌面练习工作台。三个平台均可下载便携包，无需安装 Python。
+面向 C99 初学者的桌面练习工作台。便携包无需安装 Python。可下载 Windows x64、Linux x64 和 macOS arm64 版。
 
 ### Windows x64
 
@@ -438,17 +467,19 @@ $NotesTemplate = @'
 
 ### Linux x64 与 macOS arm64
 
-- Linux x64 请选择 `C-Scaffold-__VERSION__-linux-x64.tar.gz`，构建环境为 Ubuntu 22.04。使用 `SHA256SUMS-linux-x64.txt` 核对文件。
+- Linux x64 请选择 `C-Scaffold-__VERSION__-linux-x64.tar.gz`，构建环境和运行库要求见随包说明。使用 `SHA256SUMS-linux-x64.txt` 核对文件。
 - Apple 芯片 Mac 请选择 `C-Scaffold-__VERSION__-macos-arm64.tar.gz`。使用 `SHA256SUMS-macos-arm64.txt` 核对文件。程序未经 Apple 签名与公证，首次打开请留意系统提示。
 - 解压后进入 `C-Scaffold-__VERSION__` 目录，运行 `./C-Scaffold`。若只下载单文件，请先赋予执行权限。
 
 ### 本次更新
 
-- 修改、清空答案或切换练习后，旧核查结果会失效。重新选章只影响下一题，错题本和复盘使用当前练习的提交记录。
-- 修复浮点计算和内置练习的部分等价写法误判。模型漏评、无法判断的答案和通用离线演示不计入错题本。
-- 迁移练习包括 38 道课本题和 55 道明确标注的自编同步题。39 项细则每项均有至少两道独立练习，按所选范围轮换。
-- 启动器优先复用本安装目录下的同版本实例并记住避让后的端口。窄屏顶栏与导图会随窗口宽度调整。
-- 页面资源、内置卡点练习和本地题库可离线使用。自定义题目的生成与语义核查需要可用模型，可在「API 接入」中配置。
+- 离线模式新增 11 道按章练习。带入迁移题前可以看到本题能否离线核查。
+- 用同一浏览器配置和地址重开工作台，可继续最近一次练习，保留填写内容、有效点评和换题进度。在共用电脑上离开前，请分别清除练习、草稿和错题本。
+- 同范围连续练习优先推荐未见题。错题按章节、题目和所选细则分别记录，第一次订正通过后进入「待巩固」。
+- 智谱 `glm-4-flash` 生成的代码会检查关键空位。核查时由模型独立推断候选写法，工作台在本地比对。无法可靠判断时提示核查未完成，本次不计错。AI 迁移会拦截部分改变原题算法和难度的变式。
+- Windows 编译器探测和语法检查分别限时 3 秒和 5 秒。超时后回收本次任务及其派生进程。
+
+**教学提醒**　真实模型评测仍发现生成失败、判错和迁移题难度偏高的情况。请结合原题、测试输入和编译结果复核，不要依赖 AI 自动评分。样本和限制见便携包中的 `docs/teaching-evaluation.md`。
 
 升级时请先退出旧版并备份个人配置。沿用原浏览器和端口以访问历史记录。自行维护教学规则的用户请同步 `skills/check_and_transfer.md` 中任务 B 的 `topics` 字段。
 
@@ -460,8 +491,8 @@ __EXE_HASH__  __EXE_NAME__
 ```
 '@
 
-if ($Version -ne "v0.7.2") {
-    Write-Warning "当前 RELEASE_NOTES.md 模板（`$NotesTemplate）仍为 v0.7.2 更新说明，请确认发布说明与目标版本 $Version 匹配。"
+if ($Version -ne "v0.7.3") {
+    Write-Warning "当前 RELEASE_NOTES.md 模板（`$NotesTemplate）仍为 v0.7.3 更新说明，请确认发布说明与目标版本 $Version 匹配。"
 }
 
 $Notes = $NotesTemplate.
